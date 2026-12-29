@@ -1,0 +1,107 @@
+# Flatpak manifest for local use (no Flathub publishing): scripts/build-app.sh
+# builds and installs it for the current user.
+#
+# Sandbox: the home folder, for the folders you edit (--filesystem=home;
+# narrow or widen it in Flatseal), and no network for the app itself (there
+# is no --share=network). The one strong permission is
+# --talk-name=org.freedesktop.Flatpak: it lets the terminal panel start your
+# login shell on the host through flatpak-spawn --host, so your own tools
+# (git, compilers, language servers) are there. That permission lets the app
+# run any command outside the sandbox, and the shell has whatever network and
+# files you do. Remove it in Flatseal and choose Preferences › Terminal ›
+# "In the Flatpak Sandbox" if you don't want it.
+#
+# Everything else comes from the GNOME runtime (Python, PyGObject, GTK 4,
+# libadwaita, GtkSourceView 5) except VTE, the terminal widget, which the
+# runtime doesn't include: it is built here from git, pinned by tag and
+# commit. VTE 0.84 needs three meson subprojects (simdutf, fast_float, fmt)
+# that meson would normally download during the build; flatpak-builder builds
+# without network, so they are fetched as sources here (pinned the same way)
+# and VTE's patch files for them are copied in by the shell source. VTE 0.84
+# also needs a C++23 standard library (std::out_ptr: GCC 14 or later), which
+# the GNOME 50 SDK has.
+app-id: qdvc.codezeug.gtk4app
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: qdvc-codezeug
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Flatpak
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/pkgconfig
+  - /share/gir-1.0
+  - /share/man
+  - /share/doc
+  - '*.la'
+  - '*.a'
+modules:
+  - name: vte
+    buildsystem: meson
+    config-opts:
+      - -Dgtk3=false
+      - -Dgtk4=true
+      - -Dgir=true
+      - -Dvapi=false
+      - -Dglade=false
+      - -Ddocs=false
+      - -Dgnutls=false
+      - -D_systemd=false
+    cleanup:
+      - /bin
+    sources:
+      - type: git
+        url: https://gitlab.gnome.org/GNOME/vte.git
+        tag: 0.84.3
+        commit: 3a9f99743bfdfad2f6c2f2084aaf5ffb9388fbbd
+      - type: git
+        url: https://github.com/simdutf/simdutf.git
+        tag: v8.2.0
+        commit: fd476229424b40ae71a58dd5a205795c3d76b5f1
+        dest: subprojects/simdutf
+      - type: git
+        url: https://github.com/fastfloat/fast_float.git
+        tag: v8.1.0
+        commit: 88b1e5321c6918cbe091afd76728296290668403
+        dest: subprojects/fast_float
+      - type: git
+        url: https://github.com/fmtlib/fmt.git
+        tag: 12.1.0
+        commit: 407c905e45ad75fc29bf0f9bb7c5c2fd3475976f
+        dest: subprojects/fmt
+      # Meson applies a wrap's patch_directory only when it downloads the
+      # subproject itself; for sources already in place, copy the patch files.
+      - type: shell
+        commands:
+          - cp -r subprojects/packagefiles/simdutf/. subprojects/simdutf/
+          - cp -r subprojects/packagefiles/fast_float/. subprojects/fast_float/
+          - cp -r subprojects/packagefiles/fmt/. subprojects/fmt/
+
+  - name: qdvc-codezeug
+    buildsystem: simple
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - build
+          - .flatpak-builder
+          - tests
+          - tools
+          - docs
+    build-commands:
+      - install -d /app/share/qdvc-codezeug
+      - cp -r qdvc qdvc_codezeug.py /app/share/qdvc-codezeug/
+      - find /app/share/qdvc-codezeug -name __pycache__ -prune -exec rm -rf {} +
+      - python3 -m compileall -q /app/share/qdvc-codezeug
+      - install -Dm755 data/qdvc-codezeug.sh /app/bin/qdvc-codezeug
+      - install -Dm644 data/qdvc.codezeug.gtk4app.desktop /app/share/applications/qdvc.codezeug.gtk4app.desktop
+      - install -Dm644 data/qdvc.codezeug.gtk4app.metainfo.xml /app/share/metainfo/qdvc.codezeug.gtk4app.metainfo.xml
+      - install -Dm644 data/icons/hicolor/scalable/apps/qdvc.codezeug.gtk4app.svg /app/share/icons/hicolor/scalable/apps/qdvc.codezeug.gtk4app.svg
+      - install -Dm644 data/icons/hicolor/symbolic/apps/qdvc.codezeug.gtk4app-symbolic.svg /app/share/icons/hicolor/symbolic/apps/qdvc.codezeug.gtk4app-symbolic.svg
+      - install -Dm644 -t /app/share/icons/hicolor/scalable/actions data/icons/hicolor/scalable/actions/*.svg

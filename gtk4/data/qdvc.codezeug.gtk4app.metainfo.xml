@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>qdvc.codezeug.gtk4app</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>QDVC Codezeug</name>
+  <summary>A compact code editor for several folders at once</summary>
+  <url type="homepage">https://github.com/qdvc-apps/qdvc-codezeug</url>
+  <developer id="io.github.qdvc_apps">
+    <name>QDVC</name>
+  </developer>
+  <description>
+    <p>
+      Open one or more folders, each in its own workspace tab, and edit the plain-text code files in them:
+      a file explorer, tabbed editors with syntax highlighting, split editors, Quick Open, a Command Palette,
+      Find in Files with Replace, and a terminal panel, laid out like Visual Studio Code and Nova.
+    </p>
+    <p>
+      A native GTK 4 and libadwaita app with a compact layout: header bars, rows, tabs and buttons are sized
+      closer to VS Code, Nova or Xcode than to the usual GNOME spacing (a Standard density is one setting away).
+    </p>
+  </description>
+  <launchable type="desktop-id">qdvc.codezeug.gtk4app.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+</component>

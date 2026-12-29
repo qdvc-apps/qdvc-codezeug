@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=QDVC Codezeug
+GenericName=Code Editor
+Comment=Edit code in several folders at once, with a compact, VS Code-like layout
+Exec=qdvc-codezeug %F
+Icon=qdvc.codezeug.gtk4app
+Terminal=false
+Categories=Development;IDE;TextEditor;
+Keywords=code;editor;programming;IDE;text;workspace;folder;terminal;
+MimeType=text/plain;inode/directory;
+StartupNotify=true
+StartupWMClass=qdvc-codezeug

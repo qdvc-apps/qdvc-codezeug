@@ -1,0 +1,7 @@
+# Flatpak builds (gtk4/scripts/build-app.sh)
+build/
+.flatpak-builder/
+
+# Python
+__pycache__/
+*.pyc
