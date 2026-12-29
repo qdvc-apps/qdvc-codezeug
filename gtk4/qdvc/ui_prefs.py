@@ -81,6 +81,9 @@ COMMANDS: list[Command] = [
     _c("win.reveal-in-explorer", "Reveal Active File in Explorer", "Go"),
     # View
     _c("win.toggle-sidebar", "Toggle Side Bar", "View", "<Control>b"),
+    _c("win.toggle-rightbar", "Toggle Secondary Side Bar (Outline and History)", "View", "<Control><Alt>b",
+       keywords="outline history right"),
+    _c("win.show-scm", "Show Source Control", "View", "<Control><Shift>g", keywords="git changes commit"),
     _c("win.show-explorer", "Show Explorer", "View", "<Control><Shift>e"),
     _c("win.toggle-panel", "Toggle Panel", "View", "<Control>j"),
     _c("win.toggle-terminal", "Toggle Terminal", "View", "<Control>grave"),
@@ -96,6 +99,25 @@ COMMANDS: list[Command] = [
     _c("win.toggle-density", "Toggle Compact Layout", "View", keywords="density padding"),
     _c("win.change-language", "Change Language Mode…", "View", keywords="syntax highlighting"),
     _c("win.change-indentation", "Indent Using Spaces / Tabs…", "View", keywords="tab size"),
+    # Markdown
+    _c("win.markdown-preview-side", "Markdown: Open Preview to the Side", "Markdown", "<Control><Shift>v"),
+    _c("win.markdown-preview", "Markdown: Open Preview", "Markdown"),
+    # Git (local only: nothing here fetches, pulls or pushes)
+    _c("win.git-commit", "Git: Commit", "Git", keywords="scm"),
+    _c("win.git-commit-amend", "Git: Commit (Amend)", "Git", keywords="scm"),
+    _c("win.git-stage-file", "Git: Stage Changes of the Active File", "Git", keywords="add"),
+    _c("win.git-unstage-file", "Git: Unstage Changes of the Active File", "Git", keywords="reset"),
+    _c("win.git-stage-all", "Git: Stage All Changes", "Git", keywords="add"),
+    _c("win.git-unstage-all", "Git: Unstage All Changes", "Git", keywords="reset"),
+    _c("win.git-open-changes", "Git: Open Changes of the Active File", "Git", keywords="diff"),
+    _c("win.git-file-history", "Git: Show History of the Active File", "Git", keywords="log timeline"),
+    _c("win.git-refresh", "Git: Refresh", "Git"),
+    _c("win.git-init", "Git: Initialize Repository", "Git"),
+    # Recordkeeping
+    _c("win.log-validate", "Recordkeeping: Validate AI Assistance Log", "Recordkeeping",
+       keywords="vibecoding chat log check"),
+    _c("win.log-insert-commit", "Recordkeeping: Insert “Committed as” Line…", "Recordkeeping",
+       keywords="vibecoding chat log hash"),
     # Explorer (reference only: these act on the explorer's selection)
     _c(None, "Rename (explorer)", "Explorer", "F2", palette=False),
     _c(None, "Delete (explorer)", "Explorer", "Delete", palette=False),

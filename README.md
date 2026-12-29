@@ -3,7 +3,10 @@
 A compact code editor for GNOME. Open one or more folders, each in its own
 workspace tab, and edit the plain-text code files in them with a file
 explorer, tabbed editors with syntax highlighting, split editors, Quick
-Open, a Command Palette, Find in Files with Replace, and a terminal panel.
+Open, a Command Palette, Find in Files with Replace, a terminal panel,
+local Git source control (stage, commit, history; never fetch, pull or
+push), a Markdown preview, an outline, and help with AI assistance logs
+kept under the Vibecoding Recordkeeping Specification.
 The layout follows Visual Studio Code; several folders at once follows
 Panic Nova. It is a native app, not Electron.
 

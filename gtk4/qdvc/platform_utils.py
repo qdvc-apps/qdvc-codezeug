@@ -30,9 +30,25 @@ def login_shell() -> str:
 
 
 # Run on the host by flatpak-spawn: start the user's login shell from the
-# host's password database (the sandbox's SHELL says nothing about the host).
-_HOST_SHELL = ('s=$(getent passwd "$(id -un)" | cut -d: -f7); '
-               '[ -x "$s" ] || s=${SHELL:-/bin/sh}; exec "$s" -l')
+# host's password database (the sandbox's SHELL says nothing about the host),
+# inside `script` when the host has it.
+#
+# Why `script`: bubblewrap gives the sandbox its own devpts instance, so the
+# terminal device VTE opens in the sandbox has no name on the host. A shell
+# started on the host with that device as its terminal works, but anything
+# that calls ttyname() fails: `tty` prints "ttyname error: No such device"
+# (from a profile's GPG_TTY=$(tty), for example) and `mesg` likewise.
+# `script` (util-linux, or BusyBox) allocates a terminal on the host and
+# relays to ours, passing window-size changes on, so the shell's terminal is
+# a real host device. Without `script`, the shell starts directly.
+HOST_SHELL_SCRIPT = (
+    's=$(getent passwd "$(id -un)" | cut -d: -f7); '
+    '[ -x "$s" ] || s=${SHELL:-/bin/sh}; '
+    'if command -v script >/dev/null 2>&1; then '
+    'SHELL=/bin/sh exec script -qfc "exec env SHELL=\'$s\' \'$s\' -l" /dev/null; '
+    'fi; '
+    'exec "$s" -l'
+)
 
 
 def terminal_command(cwd: str, location: str = "host", custom: str = "",
@@ -54,7 +70,7 @@ def terminal_command(cwd: str, location: str = "host", custom: str = "",
                 "--env=TERM_PROGRAM=qdvc-codezeug"]
         if custom_argv:
             return argv + custom_argv
-        return argv + ["/bin/sh", "-c", _HOST_SHELL]
+        return argv + ["/bin/sh", "-c", HOST_SHELL_SCRIPT]
     if custom_argv:
         return custom_argv
     return [login_shell(), "-l"]

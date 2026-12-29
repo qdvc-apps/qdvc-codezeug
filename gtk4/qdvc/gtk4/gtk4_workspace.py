@@ -17,6 +17,9 @@ from ..session import FileState, GroupState, WorkspaceState
 from .gtk4_document import Document
 from .gtk4_editor import EditorArea, EditorGroup, EditorView
 from .gtk4_explorer import Explorer
+from .gtk4_git import GitRepo
+from .gtk4_rightbar import RightBar
+from .gtk4_scm import ScmPanel
 from .gtk4_search import SearchPanel
 from .gtk4_terminal import TerminalPanel
 from .gtk4_util import idle_once
@@ -43,12 +46,15 @@ class WorkspaceView(Gtk.Box):
         self._index_waiters: list = []
 
         cfg = window.config
+        self.git = GitRepo(self)
         self.explorer = Explorer(self)
         self.search = SearchPanel(self)
+        self.scm = ScmPanel(self)
         self.sidebar = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
         self.sidebar.add_css_class("cz-sidebar")
         self.sidebar.add_named(self.explorer, "explorer")
         self.sidebar.add_named(self.search, "search")
+        self.sidebar.add_named(self.scm, "scm")
         self.sidebar.set_size_request(170, -1)
 
         self.area = EditorArea(self)
@@ -59,8 +65,18 @@ class WorkspaceView(Gtk.Box):
         self.vpaned.set_resize_end_child(False)
         self.vpaned.set_shrink_end_child(False)
         self.vpaned.set_shrink_start_child(False)
+        self.rightbar = RightBar(self)
+        self.rpaned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, start_child=self.vpaned,
+                                end_child=self.rightbar)
+        self.rpaned.set_resize_start_child(True)
+        self.rpaned.set_resize_end_child(False)
+        self.rpaned.set_shrink_start_child(False)
+        self.rpaned.set_shrink_end_child(False)
+        self.rightbar.set_visible(bool(cfg.get("rightbar_shown")))
+        self.rpaned.connect("notify::position", lambda p, _s: self._remember_rightbar_width(p))
+        self.connect("map", lambda *_a: idle_once(self._place_rightbar))
         self.hpaned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, start_child=self.sidebar,
-                                end_child=self.vpaned)
+                                end_child=self.rpaned)
         self.hpaned.set_resize_start_child(False)
         self.hpaned.set_shrink_start_child(False)
         self.hpaned.set_shrink_end_child(False)
@@ -81,6 +97,38 @@ class WorkspaceView(Gtk.Box):
         h = p.get_height()
         if self.panel.get_visible() and self.get_mapped() and h > 0:
             self.window.config_later("panel_height", max(80, h - p.get_position()))
+
+    def _remember_rightbar_width(self, p) -> None:
+        w = p.get_width()
+        if self.rightbar.get_visible() and self.get_mapped() and w > 0 and getattr(self, "_rightbar_placed", False):
+            self.window.config_later("rightbar_width", max(140, w - p.get_position()))
+
+    def _place_rightbar(self) -> None:
+        w = self.rpaned.get_width()
+        if w <= 0:
+            return
+        want = self.window.config.int_in("rightbar_width", 140, 900)
+        self.rpaned.set_position(max(200, w - want))
+        self._rightbar_placed = True
+        idle_once(self.rightbar.place_divider)
+
+    def set_rightbar_visible(self, on: bool) -> None:
+        was = self.rightbar.get_visible()
+        self.rightbar.set_visible(on)
+        if on and not was:
+            idle_once(self._place_rightbar)
+
+    def show_rightbar(self, history: bool = False) -> None:
+        self.set_rightbar_visible(True)
+        self.window.config.set("rightbar_shown", True)
+
+    def active_changed(self) -> None:
+        """The active tab changed: the right side bar follows it."""
+        self.rightbar.set_view(self.area.active_view())
+
+    def show_scm(self) -> None:
+        self.set_sidebar("scm")
+        idle_once(self.scm.focus)
 
     def set_sidebar(self, name: str | None) -> None:
         """Show the named side bar view, or hide the side bar (None)."""
@@ -137,7 +185,12 @@ class WorkspaceView(Gtk.Box):
         return doc
 
     def view_count(self, doc: Document) -> int:
+        """Tabs showing ``doc`` in any way (editors and previews)."""
         return sum(1 for v in self.area.all_views() if v.doc is doc)
+
+    def editor_count(self, doc: Document) -> int:
+        """Text editors on ``doc``."""
+        return sum(1 for v in self.area.all_views() if v.is_editor and v.doc is doc)
 
     def release_doc(self, doc: Document) -> None:
         if self.view_count(doc) > 0:
@@ -235,7 +288,7 @@ class WorkspaceView(Gtk.Box):
         return self._labels.get(doc.path, "") if doc.path else ""
 
     def refresh_tab_labels(self) -> None:
-        paths = [v.doc.path for v in self.area.all_views() if v.doc.path]
+        paths = [v.doc.path for v in self.area.all_views() if v.is_editor and v.doc.path]
         self._labels = tab_labels(paths)
         self.area.refresh_tabs()
 
@@ -243,6 +296,10 @@ class WorkspaceView(Gtk.Box):
 
     def files_changed(self) -> None:
         self._index_stale = True
+        self.git.refresh_soon()
+
+    def document_saved(self, doc: Document) -> None:
+        self.git.refresh_soon()
 
     def ensure_file_index(self, on_ready=None) -> None:
         if self.root is None:
@@ -283,6 +340,10 @@ class WorkspaceView(Gtk.Box):
     # ------------------------------------------------------------------ prefs
 
     def apply_prefs(self) -> None:
+        loc = self.window.config.get("git_location")
+        if loc != getattr(self, "_git_location", loc):
+            self.git.detect()                 # bundled ↔ host git
+        self._git_location = loc
         for v in self.area.all_views():
             v.apply_prefs()
         for d in self.all_docs():
@@ -302,7 +363,7 @@ class WorkspaceView(Gtk.Box):
             files = []
             active = 0
             for v in g.views:
-                if not v.doc.path:
+                if not v.is_editor or not v.doc.path:
                     continue
                 if v is g.active:
                     active = len(files)
@@ -316,7 +377,7 @@ class WorkspaceView(Gtk.Box):
 
     def restore(self, st: WorkspaceState) -> None:
         self.explorer.restore_expanded(st.expanded)
-        if st.sidebar in ("explorer", "search"):
+        if st.sidebar in ("explorer", "search", "scm"):
             self.sidebar.set_visible_child_name(st.sidebar)
         groups = [g for g in st.groups if any(os.path.isfile(f.path) for f in g.files)]
         for gi, gs in enumerate(groups):
@@ -334,6 +395,7 @@ class WorkspaceView(Gtk.Box):
             self.area.set_active(g, g.active)
 
     def close(self) -> None:
+        self.git.close()
         self.search.stop()
         self.explorer.close()
         self.panel.close()

@@ -34,7 +34,7 @@ class WorkspaceState:
     root: str | None                       # None: loose files with no folder
     groups: list[GroupState] = field(default_factory=list)
     active_group: int = 0
-    sidebar: str = "explorer"             # explorer | search
+    sidebar: str = "explorer"             # explorer | search | scm
     expanded: list[str] = field(default_factory=list)   # folders open in the explorer, relative
 
 
@@ -80,7 +80,7 @@ class SessionState:
                     elif isinstance(f, str) and f:
                         files.append(FileState(f))
                 groups.append(GroupState(files, _int(g.get("active"), 0, 0, max(0, len(files) - 1))))
-            sidebar = w.get("sidebar") if w.get("sidebar") in ("explorer", "search") else "explorer"
+            sidebar = w.get("sidebar") if w.get("sidebar") in ("explorer", "search", "scm") else "explorer"
             expanded = [x for x in (w.get("expanded") or []) if isinstance(x, str)]
             out.workspaces.append(WorkspaceState(root, groups,
                                                  _int(w.get("active_group"), 0, 0, max(0, len(groups) - 1)),

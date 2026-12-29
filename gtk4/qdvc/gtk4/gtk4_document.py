@@ -311,6 +311,7 @@ class Document(GObject.Object):
         self.externally_changed = False
         self.deleted = False
         self.loaded_ok = True
+        self.ws.document_saved(self)
         if renamed:
             self.language_overridden = False
             self.guess_language()

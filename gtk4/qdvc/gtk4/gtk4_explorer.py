@@ -41,6 +41,12 @@ class Explorer(Gtk.Box):
         self.excludes = IgnoreRules()
         self.show_hidden = True
         self.menu_target: FileItem | None = None
+        # Git decorations: path → letter, folders holding changes, and the row
+        # widgets currently bound (updated directly; touching the model would
+        # collapse folders).
+        self.decor: dict[str, str] = {}
+        self.decor_dirs: set[str] = set()
+        self._bound: set = set()
 
         header = hbox(0, "cz-section-header")
         self.title = label((ws.name or "No Folder").upper(), ellipsize=True, hexpand=True)
@@ -102,6 +108,7 @@ class Explorer(Gtk.Box):
         self.apply_prefs(reload=False)
         self._fill(self.root_store, self.root)
         self._watch(self.root, self.root_store)
+        ws.git.connect("changed", lambda *_a: self.update_decorations())
 
     # ------------------------------------------------------------------ prefs
 
@@ -143,7 +150,12 @@ class Explorer(Gtk.Box):
         except GLib.Error:
             return
         deb = Debouncer(200, lambda: self._resync(path))
-        hid = mon.connect("changed", lambda *_a: deb())
+
+        def changed(*_a):
+            deb()
+            # A file's content changing doesn't touch .git: tell Git too.
+            self.ws.git.refresh_soon()
+        hid = mon.connect("changed", changed)
         self.monitors[path] = (mon, hid, deb)
 
     def _resync(self, path: str) -> None:
@@ -203,10 +215,15 @@ class Explorer(Gtk.Box):
         box = hbox(5)
         icon = Gtk.Image(pixel_size=14)
         name = label("", ellipsize=True)
+        letter = label("", "cz-git-letter", xalign=0.5)
+        letter.set_width_chars(2)
+        name.set_hexpand(True)
         box.append(icon)
         box.append(name)
+        box.append(letter)
         expander.set_child(box)
         item.set_child(expander)
+        expander._letter = letter
         click = Gtk.GestureClick(button=0)
         click.connect("pressed", self._on_row_pressed, item)
         expander.add_controller(click)
@@ -226,14 +243,63 @@ class Explorer(Gtk.Box):
             expander._icon.set_from_icon_name(file_icon_name(fi.path, fi.is_dir, row.get_expanded()))
         update_icon()
         expander._handler = (row, row.connect("notify::expanded", update_icon))
+        expander._fi = fi
+        self._bound.add(expander)
+        self._decorate(expander)
 
     def _unbind(self, _factory, item: Gtk.ListItem) -> None:
         expander = item.get_child()
+        self._bound.discard(expander)
+        expander._fi = None
         if expander._handler:
             row, hid = expander._handler
             row.disconnect(hid)
             expander._handler = None
         expander.set_list_row(None)
+
+    # ------------------------------------------------------------------ git decorations
+
+    def update_decorations(self) -> None:
+        self.decor = self.ws.git.decorations()
+        dirs = set()
+        for p in self.decor:
+            d = os.path.dirname(p)
+            while d and d.startswith(self.root) and d not in dirs:
+                dirs.add(d)
+                if d == self.root:
+                    break
+                d = os.path.dirname(d)
+        self.decor_dirs = dirs
+        for exp in list(self._bound):
+            self._decorate(exp)
+
+    def _decorate(self, exp) -> None:
+        fi = getattr(exp, "_fi", None)
+        name = exp._name
+        letter = exp._letter
+        for c in list(name.get_css_classes()):
+            if c.startswith("cz-git-"):
+                name.remove_css_class(c)
+        for c in list(letter.get_css_classes()):
+            if c.startswith("cz-git-") and c != "cz-git-letter":
+                letter.remove_css_class(c)
+        if fi is None:
+            letter.set_text("")
+            return
+        if fi.is_dir:
+            on = fi.path in self.decor_dirs
+            letter.set_text("•" if on else "")
+            if on:
+                name.add_css_class("cz-git-dir")
+                letter.add_css_class("cz-git-dir")
+            return
+        code = self.decor.get(fi.path, "")
+        letter.set_text(code)
+        if code:
+            cls = {"M": "cz-git-M", "A": "cz-git-A", "U": "cz-git-U", "D": "cz-git-D", "R": "cz-git-A",
+                   "C": "cz-git-A", "!": "cz-git-C"}.get(code, "cz-git-M")
+            name.add_css_class(cls)
+            letter.add_css_class(cls)
 
     def _row_item(self, position: int) -> FileItem | None:
         row = self.tree.get_row(position)

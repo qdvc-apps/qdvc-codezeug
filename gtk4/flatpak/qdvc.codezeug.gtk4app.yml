@@ -12,12 +12,15 @@
 # "In the Flatpak Sandbox" if you don't want it.
 #
 # Everything else comes from the GNOME runtime (Python, PyGObject, GTK 4,
-# libadwaita, GtkSourceView 5) except VTE, the terminal widget, which the
-# runtime doesn't include: it is built here from git, pinned by tag and
-# commit. VTE 0.84 needs three meson subprojects (simdutf, fast_float, fmt)
+# libadwaita, GtkSourceView 5) except git and VTE (the terminal widget),
+# which the runtime doesn't include: both are built here from their git
+# repositories, pinned by tag and commit. VTE 0.84 needs three meson subprojects (simdutf, fast_float, fmt)
 # that meson would normally download during the build; flatpak-builder builds
 # without network, so they are fetched as sources here (pinned the same way)
-# and VTE's patch files for them are copied in by the shell source. VTE 0.84
+# and VTE's patch files for them are copied in by the shell source. VTE must
+# keep GnuTLS (its default): built without it, it prints a red "WARNING: GnuTLS
+# not enabled; data will be written to disk unencrypted!" into every terminal,
+# because it encrypts the scrollback it pages out to disk. VTE 0.84
 # also needs a C++23 standard library (std::out_ptr: GCC 14 or later), which
 # the GNOME 50 SDK has.
 app-id: qdvc.codezeug.gtk4app
@@ -42,6 +45,38 @@ cleanup:
   - '*.la'
   - '*.a'
 modules:
+  # Git for Source Control and Git history: the GNOME Platform runtime has no
+  # git (only the SDK does; Cursed Knowledge). Built without network support
+  # (NO_CURL: no http/https transport) and without the optional Rust parts
+  # (the SDK has no Rust without an extension). The app never fetches, pulls
+  # or pushes anyway; Preferences › Git can use the host's git instead.
+  - name: git
+    buildsystem: simple
+    build-commands:
+      - make -j"${FLATPAK_BUILDER_N_JOBS:-2}" $GIT_FLAGS all
+      - make $GIT_FLAGS install
+    build-options:
+      env:
+        GIT_FLAGS: prefix=/app NO_RUST=1 NO_CURL=1 NO_EXPAT=1 NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1
+          NO_OPENSSL=1 INSTALL_SYMLINKS=1
+    cleanup:
+      - /bin/scalar
+      - /bin/git-cvsserver
+      - /bin/git-shell
+      - /libexec/git-core/git-cvsserver
+      - /libexec/git-core/git-shell
+      - /libexec/git-core/git-imap-send
+      - /libexec/git-core/scalar
+      - /share/gitweb
+      - /share/perl5
+      - /share/git-gui
+      - /share/gitk
+    sources:
+      - type: git
+        url: https://github.com/git/git.git
+        tag: v2.56.1
+        commit: 03b41523c576f26ad34085378717a0c1b287470f
+
   - name: vte
     buildsystem: meson
     config-opts:
@@ -51,7 +86,6 @@ modules:
       - -Dvapi=false
       - -Dglade=false
       - -Ddocs=false
-      - -Dgnutls=false
       - -D_systemd=false
     cleanup:
       - /bin

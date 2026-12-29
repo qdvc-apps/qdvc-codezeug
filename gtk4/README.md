@@ -44,13 +44,58 @@ VTE, packaged as a Flatpak for local use.
   terminal has the focus, the app gives up its shortcuts so the shell gets
   Ctrl+W, Ctrl+L, Ctrl+P and the rest; only the panel, palette, Quick Open,
   folder and group switching shortcuts stay with the app.
-- **Status bar.** Cursor position, indentation (click to change), encoding,
-  line endings (click to change) and language (click to change).
+- **Source Control** (the third activity-bar icon, Ctrl+Shift+G). The
+  icon's badge counts changed files. The view groups them into Merge Changes,
+  Staged Changes and Changes. Stage, unstage or discard each file or
+  everything, click a file to see its diff, and write a message and commit
+  (Ctrl+Enter), or amend the last commit. If nothing is staged, Commit offers
+  to stage everything first, as VS Code does. The explorer colours changed
+  files, and the status bar shows the branch. The app never fetches, pulls
+  or pushes: it can't reach the network, and the git it bundles has no
+  network support.
+- **Markdown preview** (Ctrl+Shift+V, or the preview button in the tab
+  strip). It opens in a second column by default, as VS Code's "Open
+  Preview to the Side" does, and updates as you type and scrolls with the
+  editor. It shows headings, lists, task lists, quotes, code, tables, rules
+  and local images, without a web view, and fetches nothing. Links open
+  files, jump to headings or open in your browser. Double-click the preview
+  to move the editor there.
+- **Secondary side bar** on the right (Ctrl+Alt+B, or the title-bar button).
+  The **Outline** of the active file is on top: Python, Markdown headings,
+  and common declarations in JavaScript/TypeScript, Rust, Go, C/C++, Java,
+  C#, CSS, Ruby, PHP, shell, Swift, Kotlin, Lua, YAML, TOML and JSON. It
+  follows the cursor. **Git history** is below, for the active file or the
+  whole repository. Click a commit to see its changes.
+- **AI assistance logs.** In a folder that follows the
+  [Vibecoding Recordkeeping Specification](https://github.com/blairwang-online/vibecoding-recordkeeping-specification)
+  (an `ai-assistance-logs/`, `ai-assistance/`, `vibe-coding/` or
+  `vibe-coding-logs/` folder), a log gets a bar above its editor. The bar
+  checks the log against the specification and its commits against the
+  Git history: file name, title, model line, turn numbering and titles,
+  clarifying questions, the form and place of each "Committed as" record,
+  whether each recorded commit exists, is on the branch, carries the
+  `[AI-assisted] [type]` title and a `Co-authored-by` trailer, follows the
+  previous one, and whether an AI-assisted commit went unrecorded. Problems
+  are listed (click one to go there) and underlined in the text. **Insert
+  Commit Line** writes `_Committed as <hash>_` at the cursor's line, offering
+  the commits no log records yet first. Commits in the Git history panel
+  can be inserted from their right-click menu too.
+- **Status bar.** Branch and changes, cursor position, indentation (click to
+  change), encoding, line endings (click to change) and language (click to
+  change).
 - **Compact or Standard density** (Preferences › General, or the Command
   Palette's "Toggle Compact Layout"). Light, dark or follow the system;
-  syntax themes for each.
+  syntax themes for each. The editor's **line height** is a setting
+  (Preferences › Editor › Line Height: a percentage of the font size, or 0
+  for the font's own spacing).
 - **Session.** The folders, files, splits and expanded explorer folders
   that were open come back at the next start (Preferences › General).
+
+![Source Control with a staged file, changes, and a diff](docs/screenshots/source-control.png)
+
+![A Markdown preview to the side, with the Outline and Git history on the right](docs/screenshots/markdown-preview.png)
+
+![An AI assistance log with its bar: a typo found, and the commit line to insert](docs/screenshots/ai-log.png)
 
 ![Compact and Standard densities side by side](docs/screenshots/density-comparison.png)
 
@@ -66,9 +111,10 @@ flatpak install --user flathub org.gnome.Platform//50 org.gnome.Sdk//50
 ```
 
 The runtime brings Python, PyGObject, GTK 4, libadwaita and GtkSourceView 5.
-It has no VTE (the terminal widget), so the manifest builds VTE from git,
-pinned by tag and commit, together with three libraries it needs at build
-time. The first build fetches and compiles them (a few minutes), and
+It has neither git nor VTE (the terminal widget), so the manifest builds
+both from their git repositories, pinned by tag and commit: git without
+network support, and VTE with three libraries it needs at build time. The
+first build fetches and compiles them (several minutes), and
 flatpak-builder keeps them for later builds.
 
 ## Build and install
@@ -97,16 +143,18 @@ qdvc.codezeug.gtk4app`):
   this in Flatseal for code outside your home folder.
 - No network for the app itself.
 - `--talk-name=org.freedesktop.Flatpak`, so the terminal can start your
-  login shell on the host with `flatpak-spawn --host`. This lets the app run
+  login shell on the host with `flatpak-spawn --host` (and, if you choose
+  it in Preferences › Git, so Source Control can use the host's git, for
+  commit signing or hooks that need your own tools). This lets the app run
   commands outside the sandbox. Remove it in Flatseal and choose
   Preferences › Terminal › "In the Flatpak Sandbox" if you don't want that;
   the sandbox has only the GNOME runtime's tools.
 - Wayland or X11 and the GPU, as for any GTK app.
 
 **Developing** without the Flatpak needs the distribution's GTK 4,
-libadwaita 1.5 or later, GtkSourceView 5 and, for the terminal, VTE for
-GTK 4 (`python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gtksource-5
-gir1.2-vte-3.91` on Debian and Ubuntu 24.04):
+libadwaita 1.5 or later, GtkSourceView 5, git and, for the terminal, VTE
+for GTK 4 (`python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gtksource-5
+gir1.2-vte-3.91 git` on Debian and Ubuntu 24.04):
 
 ```sh
 python3 qdvc_codezeug.py [folder or file…]   # run from the checkout
@@ -140,6 +188,9 @@ main ones:
 | Alt+1 … Alt+9, Ctrl+Alt+Page Down/Up | Switch folder |
 | Ctrl+\\ ; Ctrl+1/2/3 | Split editor right; focus editor group |
 | Ctrl+B / Ctrl+J / Ctrl+\` | Toggle side bar / panel / terminal |
+| Ctrl+Alt+B | Toggle the secondary side bar (Outline and Git history) |
+| Ctrl+Shift+G; Ctrl+Enter | Source Control; commit (in the message box) |
+| Ctrl+Shift+V | Markdown: open preview to the side |
 | Ctrl+Shift+E / Ctrl+Shift+F / Ctrl+Shift+H | Explorer / Find in Files / Replace in Files |
 | Ctrl+F / Ctrl+H / F3 / Shift+F3 | Find / replace / next / previous |
 | Ctrl+/ / Ctrl+Shift+A | Toggle line / block comment |

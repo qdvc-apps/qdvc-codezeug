@@ -79,6 +79,58 @@ through a queue that a short timer drains. Matching for Quick Open and the
 palette is a fuzzy subsequence match that prefers word starts and file
 names (`qdvc/fuzzy.py`).
 
+## Source Control and Git history
+
+Source Control is the side bar's third view. A per-workspace `GitRepo`
+(`gtk4_git.py`) finds the repository (the folder may be inside one), runs
+git on worker threads, and keeps the status from `git status
+--porcelain=v2 -z`, refreshed a moment after a save, a change the
+explorer's folder monitors see, a write to `.git`, or the window getting
+the focus. Status runs with `GIT_OPTIONAL_LOCKS=0`, so it never writes the
+index and can't trigger itself. Every git command is built by
+`qdvc/gitcore.py`, which allows only local subcommands. The explorer
+decorates changed files and the folders holding them by updating the bound
+row widgets directly; the tree model is never touched for this. Diffs and
+commits open as read-only `DiffView` tabs.
+
+In the Flatpak, git is the bundled copy, built without network support.
+`XDG_CONFIG_HOME` is pointed back at the host's `~/.config` for it, so
+`~/.config/git/config` is read. Preferences can switch to the host's git
+(through `flatpak-spawn --host`) for signing and hooks.
+
+## Markdown preview
+
+`qdvc/markdown.py` parses Markdown (CommonMark's constructs plus GitHub's
+tables, task lists, strikethrough and bare URLs) into blocks and inlines.
+`gtk4_mdpreview.py` renders them into a read-only `Gtk.TextView` with tags:
+headings, lists with hanging indents, quotes, code blocks and the rule as
+paragraph backgrounds. Tables are `Gtk.Grid`s and local images are
+`Gtk.Picture`s, both embedded at child anchors. Each block records its
+source line as a mark, which drives scroll sync (editor to preview,
+interpolated between blocks) and double-click to source. The preview opens
+in the group to the right of the editor, creating it if needed. It's a
+`TabContent` like the editor and the diff view, so the tab strip,
+preview-tab replacement and drag and drop treat all three alike.
+
+## Secondary side bar
+
+To the right of the editor area (the terminal panel stays under the
+editors only): the Outline (`qdvc/outline.py`: Python's `ast`, Markdown
+headings, and line patterns nested by indentation for other languages)
+above, and Git history below, in a `Gtk.Paned`. Both follow the active tab.
+
+## AI assistance logs
+
+`qdvc/recordkeeping.py` detects chat-log folders and logs, parses a log
+(ignoring headings in code fences), and checks it. The checks come from the
+specification's text: its MUSTs are errors and its recommendations
+warnings. Variations seen in the specification's own logs are tolerated (a
+"Clarifying questions" turn; questions in bold without "Q:"/"A:" is only a
+note). Commit checks take the history from `git log`, and resolve the
+recorded hashes in one `git cat-file --batch-check`. `LogBar`
+(`gtk4_recordkeeping.py`) shows the result above the log's editor and
+underlines the lines concerned.
+
 ## Terminal
 
 VTE terminals, started in the workspace folder. In the Flatpak the shell

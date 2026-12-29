@@ -256,6 +256,52 @@ listview.cz-tree:focus-within > row:selected, listview.cz-results:focus-within >
 .cz-welcome button.cz-link label { color: @accent_color; }
 .cz-welcome .cz-recent-path { opacity: 0.55; font-size: 0.9em; }
 
+.cz-badge { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 8px; font-size: 0.66em;
+            font-weight: bold; padding: 0 4px; min-width: 9px; margin: 0 5px 6px 0; }
+.cz-git-M { color: @warning_color; }
+.cz-git-A, .cz-git-U { color: @success_color; }
+.cz-git-D { color: @error_color; }
+.cz-git-C { color: #c061cb; }
+label.cz-git-dir { color: alpha(@warning_color, 0.85); }
+.cz-git-letter { font-size: 0.82em; font-weight: bold; }
+.cz-git-count { font-size: 0.78em; padding: 0 5px; border-radius: 8px; background-color: alpha(currentColor, 0.12); }
+.cz-row-actions button { opacity: 0.75; padding: 0; min-width: 18px; min-height: 18px; margin: 0; }
+listview > row .cz-row-actions button:hover { opacity: 1; background-color: alpha(currentColor, 0.12); }
+.cz-scm-form { padding: 4px 8px 8px 10px; }
+.cz-commit-frame { border-radius: 5px; background-color: @view_bg_color; box-shadow: inset 0 0 0 1px alpha(currentColor, 0.15); }
+textview.cz-commit-message, textview.cz-commit-message > text { background: transparent; }
+.cz-placeholder { opacity: 0.45; }
+.cz-scm-branch { font-size: 0.82em; opacity: 0.65; }
+.cz-symbol { font-size: 0.72em; font-weight: bold; font-family: monospace; }
+.cz-symbol-class, .cz-symbol-struct, .cz-symbol-interface, .cz-symbol-trait, .cz-symbol-impl,
+.cz-symbol-enum, .cz-symbol-type { color: #e66100; }
+.cz-symbol-function, .cz-symbol-method { color: #9141ac; }
+.cz-symbol-variable, .cz-symbol-constant, .cz-symbol-key, .cz-symbol-field { color: #1c71d8; }
+.cz-symbol-heading, .cz-symbol-section, .cz-symbol-selector, .cz-symbol-module { color: #26a269; }
+.cz-commit-row { padding: 2px 0; }
+.cz-commit-row label { font-size: 0.92em; }
+.cz-mini { padding: 0 6px; min-height: 18px; font-size: 0.82em; font-weight: normal; }
+.cz-rightbar { box-shadow: inset 1px 0 alpha(currentColor, 0.10); }
+.cz-logbar { background-color: alpha(@accent_bg_color, 0.10); border-bottom: 1px solid alpha(currentColor, 0.10);
+             padding: 1px 6px; font-size: 0.92em; }
+.cz-logbar button { padding: 1px 8px; min-height: 20px; font-weight: normal; }
+.cz-logbar-title { font-weight: bold; }
+.cz-log-ok label { color: @success_color; }
+.cz-log-warn label { color: @warning_color; }
+.cz-log-bad label { color: @error_color; }
+.cz-sev-error { color: @error_color; }
+.cz-sev-warning { color: @warning_color; }
+.cz-sev-info { color: @accent_color; }
+.cz-issue-list { background: transparent; }
+.cz-issue-list > row { padding: 0; border-radius: 4px; }
+.cz-hash { font-family: monospace; font-size: 0.9em; opacity: 0.7; }
+.cz-section-header-label { font-weight: bold; font-size: 0.75em; letter-spacing: 0.04em; opacity: 0.65; }
+textview.cz-md-text { font-size: 1.05em; }
+.cz-md-table { border: 1px solid alpha(currentColor, 0.18); border-radius: 4px; margin: 4px 0 8px 0; }
+.cz-md-cell { padding: 4px 10px; border-right: 1px solid alpha(currentColor, 0.10);
+              border-bottom: 1px solid alpha(currentColor, 0.10); }
+.cz-md-head { font-weight: bold; background-color: alpha(currentColor, 0.05); }
+
 .cz-shortcuts .cz-shortcut-section { font-weight: bold; font-size: 0.8em; letter-spacing: 0.04em; opacity: 0.7; margin-top: 10px; }
 """
 
@@ -353,11 +399,16 @@ class Styles:
             self.display, self.compact if density == "compact" else self.standard, prio)
         self._density = density
 
-    def set_editor_font(self, desc: Pango.FontDescription) -> None:
+    def set_editor_font(self, desc: Pango.FontDescription, line_height: int = 0) -> None:
+        """The editor font, and its line height as a percentage of the font
+        size (0: the font's own spacing). CSS line-height on the text view
+        keeps the line numbers, the current-line highlight and wrapped lines
+        in step, which pixels-above/below-lines don't do for wrapped lines."""
         # The minimap's slider is drawn by GtkSourceView's own provider with
         # the style scheme's colour, a heavy block over a short file; this
         # provider sits above it and lightens it.
-        css = (".cz-editor { " + font_css(desc) + " }\n"
+        lh = f" line-height: {line_height / 100:g};" if line_height else ""
+        css = (".cz-editor { " + font_css(desc) + lh + " }\n"
                "textview.GtkSourceMap slider { background-color: alpha(currentColor, 0.07); }\n"
                "textview.GtkSourceMap slider:hover { background-color: alpha(currentColor, 0.12); }\n"
                "textview.GtkSourceMap slider.dragging { background-color: alpha(currentColor, 0.18); }")

@@ -44,12 +44,12 @@ def _combo(group, cfg, key, title, subtitle, choices, apply) -> Adw.ComboRow:
     return row
 
 
-def _spin(group, cfg, key, title, subtitle, lo, hi, apply) -> Adw.ActionRow:
+def _spin(group, cfg, key, title, subtitle, lo, hi, apply, step: int = 1) -> Adw.ActionRow:
     # Adw.SpinRow with a live notify::value handler has crashed in another
     # QDVC app (Cursed Knowledge); a plain Gtk.SpinButton, connected after its
     # value is set, avoids it.
     row = Adw.ActionRow(title=esc(title), subtitle=esc(subtitle) if subtitle else "")
-    spin = Gtk.SpinButton.new_with_range(lo, hi, 1)
+    spin = Gtk.SpinButton.new_with_range(lo, hi, step)
     spin.set_valign(Gtk.Align.CENTER)
     spin.set_value(cfg.int_in(key, lo, hi))
 
@@ -126,6 +126,8 @@ def preferences(win) -> None:
     page = Adw.PreferencesPage(title="Editor", icon_name="text-x-generic-symbolic")
     g = Adw.PreferencesGroup(title="Font")
     _font(g, cfg, "editor_font", "Editor Font", "Ctrl++ and Ctrl+− zoom from this size", apply)
+    _spin(g, cfg, "line_height", "Line Height",
+          "Percent of the font size (150 for 1.5); 0 uses the font's own spacing", 0, 300, apply, step=5)
     page.add(g)
     g = Adw.PreferencesGroup(title="Indentation")
     _spin(g, cfg, "tab_width", "Tab Width", None, 1, 16, apply)
@@ -162,6 +164,17 @@ def preferences(win) -> None:
     _entry(g, cfg, "search_exclude", "Also Exclude from Search", apply)
     _switch(g, cfg, "use_gitignore", "Use .gitignore Files",
             "Leave out what Git ignores (the explorer still shows it)", apply)
+    page.add(g)
+    dlg.add(page)
+
+    # Git ------------------------------------------------------------------------
+    page = Adw.PreferencesPage(title="Git", icon_name="cz-scm-symbolic")
+    g = Adw.PreferencesGroup(title="Git", description="Source Control commits, stages and shows history "
+                                                      "locally. It never fetches, pulls or pushes.")
+    _combo(g, cfg, "git_location", "Run Git", "Only matters in the Flatpak. The host's git can sign commits "
+                                              "and run hooks that need your own tools.",
+           [("bundled", "Bundled with the App (in the sandbox)"), ("host", "On This Computer (outside the sandbox)")],
+           apply)
     page.add(g)
     dlg.add(page)
 

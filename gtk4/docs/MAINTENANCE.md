@@ -24,14 +24,24 @@ qdvc/                     pure core: no GTK imports (a test enforces this)
   naming.py               tab labels for same-named files, display paths, new-file names
   session.py              the session (open folders, groups, files) as plain data
   ui_prefs.py             COMMANDS: every command, its title, section and accelerators
-  platform_utils.py       Flatpak detection, the terminal's shell command
+  platform_utils.py       Flatpak detection, the terminal's shell command (through `script` on the host)
+  markdown.py             the Markdown parser behind the preview
+  outline.py              outlines: Python's ast, Markdown headings, patterns for other languages
+  gitcore.py              git commands (local ones only: ALLOWED) and their parsers
+  recordkeeping.py        the Vibecoding Recordkeeping Specification: detecting logs, checking them
 qdvc/gtk4/                the GTK 4 / libadwaita front-end (every module gtk4_*)
   gtk4_app.py             Adw.Application: accelerators, CSS, icons, app.* actions
   gtk4_window.py          the window: title bar, workspace tabs, activity bar, dialogs, command handlers
   gtk4_actions.py         win.* actions from COMMANDS, what each needs, the terminal key rule
   gtk4_workspace.py       one folder: side bar, editor area, panel, documents, file index, session
   gtk4_document.py        a file in a GtkSource.Buffer: load, save, disk changes, indentation
-  gtk4_editor.py          editor views, tabs, groups and the split layout
+  gtk4_editor.py          TabContent, editor views, tabs, groups and the split layout
+  gtk4_mdpreview.py       the Markdown preview (a TabContent)
+  gtk4_diffview.py        read-only diffs of files and commits (a TabContent)
+  gtk4_git.py             a workspace's repository: runs git, keeps the status
+  gtk4_scm.py             the Source Control view
+  gtk4_rightbar.py        the secondary side bar: Outline and Git history
+  gtk4_recordkeeping.py   the bar above an AI assistance log
   gtk4_findbar.py         find and replace within one editor
   gtk4_explorer.py        the file tree
   gtk4_search.py          Find in Files
@@ -68,6 +78,22 @@ docs/                     DESIGN, this guide, screenshots
   Use `scalable/actions`, not `symbolic/actions`: the hicolor theme's
   `index.theme` lists no `symbolic/actions` folder, so icons there are never
   found. Add any new folder to the manifest's install commands.
+- **A new kind of tab**: subclass `TabContent` (gtk4_editor.py), give it an
+  `identity` (so it isn't opened twice) and a title and icon, and open it
+  with `EditorArea.open_content(identity, factory, group, preview, focus)`.
+- **A git operation**: add its argument builder to `qdvc/gitcore.py` and,
+  if it's a new subcommand, to `ALLOWED`. Never add one that talks to a
+  remote: `FORBIDDEN` and `NoNetworkTests` refuse fetch, pull, push, clone,
+  remote and the like.
+- **Outline for another language**: add patterns to `PATTERNS` in
+  `qdvc/outline.py`, keyed by its GtkSourceView language id, and a case to
+  `OutlineTests`.
+- **A recordkeeping check**: in `check_text` or `check_git`, tagged with the
+  rule it comes from. Base it on the specification's wording; use real logs
+  only to decide what to tolerate (Cursed Knowledge: parser rules from
+  samples).
+- **git**: the manifest builds it with `NO_RUST=1` and `NO_CURL=1`. Git 3.0
+  will require Rust, and then needs the SDK's Rust extension.
 - **VTE or its subprojects**: the manifest pins each by tag and commit. When
   updating VTE, check its `subprojects/*.wrap` for the revisions it expects,
   update the three subproject sources to match, and keep the shell source
@@ -163,6 +189,23 @@ when filed):
 - Headless screenshots show symbolic SVG icons as "missing" when
   gdk-pixbuf has no SVG loader (`librsvg2-common`), even though
   `IconTheme.has_icon()` is True.
+- VTE built with `-Dgnutls=false` writes a red "WARNING: GnuTLS not enabled;
+  data will be written to disk unencrypted!" into every terminal. The
+  option is deprecated and defaults to true; leave it alone.
+- A shell started on the host by `flatpak-spawn --host` gets the sandbox's
+  terminal device, which has no name on the host (bubblewrap gives the
+  sandbox its own devpts). `tty` then prints "ttyname error: No such device".
+  The host shell runs inside `script`, which gives it a host terminal.
+- The GNOME Platform runtime has no git. Inside the sandbox,
+  `XDG_CONFIG_HOME` is the app's own folder, so git would miss
+  `~/.config/git/config`; `GitRepo` points it back.
+- `Gtk.ScrolledWindow.set_min_content_width()` does nothing while the
+  horizontal policy is NEVER: size popovers with `set_size_request()`.
+- A `Gtk.TextView` gives widgets at child anchors their minimum width; a
+  wrapping label's minimum is a character, and its height at that width is
+  huge.
+- A text tag's `paragraph-background` also paints the paragraph's pixels
+  above and below.
 
 ## 5. Testing
 
@@ -174,10 +217,14 @@ xvfb-run -a python3 tools/snapshot.py /tmp/shots [--dark] [--standard]
 
 The window test (`test_gtk4_smoke.WindowTests`) runs the real app in a
 subprocess. It opens two folders, saves a CRLF file and one without a
-final newline, checks preview tabs, indentation detection, the split, the
-comment command, Find in Files and Replace All (one file open, one not),
-the Quick Open index against `.gitignore`, the explorer, renames and
-external changes, and then restores the session in a second app.
+final newline, and checks preview tabs, indentation detection, the split,
+the comment command, Find in Files and Replace All (one file open, one
+not), the Quick Open index against `.gitignore`, the explorer, renames and
+external changes. In a real repository it then commits through Source
+Control (with "stage everything?" answered yes), opens a Markdown preview
+to the side, reads the outline, validates an AI assistance log against the
+history, and inserts a commit line. Finally it restores the session in a
+second app.
 `scripts/build-app.sh` runs the same tests with the host's `python3`, where
 the window test skips itself unless GTK 4 and a display are there.
 

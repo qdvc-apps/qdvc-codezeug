@@ -53,11 +53,48 @@ SAMPLE = {
     "config/orbit.yml": "simulation:\n  step_seconds: 60\n  bodies:\n    - earth\n    - moon\n",
     ".gitignore": "target/\n*.log\n",
 }
+SAMPLE["docs/guide.md"] = (
+    "# Orbit guide\n\nOrbit simulates **bodies** in orbit. See [the code](../src/main.rs) or the "
+    "[physics section](#physics).\n\n## Getting started\n\n1. Install Rust.\n2. Run `cargo run`.\n"
+    "   - add `--release` for speed\n3. Edit `config/orbit.yml`.\n\n> Note: masses are in *kilograms*.\n\n"
+    "## Physics\n\n| Body | Mass (kg) | Radius |\n|:--|--:|--:|\n| Earth | 5.97e24 | 6371 km |\n"
+    "| Moon | 7.35e22 | 1737 km |\n\n```rust\npub fn gravity(m1: f64, m2: f64, r: f64) -> f64 {\n"
+    "    G * m1 * m2 / (r * r)\n}\n```\n\n---\n\n- [x] Two-body problem\n- [ ] N-body problem\n")
 for rel, text in SAMPLE.items():
     p = os.path.join(demo, rel)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         f.write(text)
+
+# Make the demo a Git repository with AI-assisted commits and a chat log.
+import subprocess  # noqa: E402
+GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="Ada Lovelace", GIT_AUTHOR_EMAIL="ada@example.org",
+               GIT_COMMITTER_NAME="Ada Lovelace", GIT_COMMITTER_EMAIL="ada@example.org",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+
+def git(*a, inp=None):
+    return subprocess.run(["git", *a], cwd=demo, env=GIT_ENV, input=inp, capture_output=True, text=True).stdout
+
+
+git("init", "-q", "-b", "main")
+git("add", "-A")
+git("commit", "-q", "-F", "-", inp="[AI-assisted] [feat] Create the orbit demo\n\nCo-authored-by: Claude <noreply@anthropic.com>\n")
+h1 = git("rev-parse", "HEAD").strip()
+with open(os.path.join(demo, "src", "physics.rs"), "a") as f:
+    f.write("\npub fn escape_velocity(m: f64, r: f64) -> f64 {\n    (2.0 * G * m / r).sqrt()\n}\n")
+git("commit", "-q", "-a", "-F", "-", inp="[AI-assisted] [feat] Add escape velocity\n\nCo-authored-by: Claude <noreply@anthropic.com>\n")
+LOG = ("# 2026-12-29 Conversation with Claude\n\nOpus 5.5 High\n\n## 1. User request\n\nCreate an orbit demo.\n\n"
+       "## 2. LLM response\n\nHere it is.\n\n_Committed as " + h1 + "_\n\n## 3. User request\n\n"
+       "Add escape velocity.\n\n## 4. LLM responce\n\nDone: `escape_velocity` is in physics.rs.\n")
+os.makedirs(os.path.join(demo, "ai-assistance-logs"))
+with open(os.path.join(demo, "ai-assistance-logs", "2026-12-29-claude.md"), "w") as f:
+    f.write(LOG)
+with open(os.path.join(demo, "src", "main.rs"), "a") as f:
+    f.write("// TODO: read config/orbit.yml\n")
+with open(os.path.join(demo, "web", "theme.css"), "w") as f:
+    f.write(":root { --accent: #1c71d8; }\n")
+git("add", "web/theme.css")
 os.makedirs(args.outdir, exist_ok=True)
 
 import gi  # noqa: E402
@@ -78,6 +115,7 @@ cfg.set("reopen_workspaces", False)
 cfg.set("density", "standard" if args.standard else "compact")
 cfg.set("editor_font", "DejaVu Sans Mono 10")
 cfg.set("terminal_location", "sandbox")
+cfg.set("color_scheme", "dark" if args.dark else "system")
 app = gtk4_app.App(cfg)
 counter = [0]
 failures = []
@@ -107,7 +145,7 @@ def shoot(name, widget=None):
     if node is None:
         failures.append(name)
         return
-    texture = win.get_native().get_renderer().render_texture(node, None)
+    texture = widget.get_native().get_renderer().render_texture(node, None)
     counter[0] += 1
     path = os.path.join(args.outdir, f"{counter[0]:02d}-{name}.png")
     texture.save_to_png(path)
@@ -234,6 +272,60 @@ def dark():
     shoot("dark")
     Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK if args.dark
                                                     else Adw.ColorScheme.DEFAULT)
+
+
+@step
+def source_control():
+    win().switch_workspace(win().workspaces[1])
+    w = ws()
+    w.show_scm()
+    settle(1200)
+    w.scm.message.get_buffer().set_text("[AI-assisted] [feat] Read the configuration")
+    item = w.scm._groups.get("changes")
+    if item is not None and item.children.get_n_items():
+        w.scm.open_changes(item.children.get_item(0))
+    settle(800)
+    shoot("source-control")
+
+
+@step
+def markdown_preview():
+    w = ws()
+    w.set_sidebar("explorer")
+    w.set_panel_visible(False)
+    for g in list(w.area.groups)[1:]:
+        for v in list(g.views):
+            g.remove_view(v)
+    v = w.open_file(os.path.join(demo, "docs", "guide.md"))
+    settle(500)
+    win().act_markdown_preview_side()
+    settle(1200)
+    shoot("markdown-preview")
+
+
+@step
+def ai_log():
+    w = ws()
+    w.open_file(os.path.join(demo, "ai-assistance-logs", "2026-12-29-claude.md"))
+    settle(2500)
+    v = win().active_view()
+    v.go_to(17, 0)
+    settle(300)
+    shoot("ai-log")
+    v.logbar.summary.popup()
+    settle(600)
+    shoot("ai-log-problems", v.logbar.summary.get_popover())
+    v.logbar.summary.popdown()
+    v.logbar.insert_button.popup()
+    settle(1200)
+    shoot("ai-log-insert", v.logbar.insert_popover)
+    v.logbar.insert_button.popdown()
+    rows = v.logbar.commit_list
+    row = rows.get_row_at_index(1)
+    if row is not None:
+        v.logbar._pick_commit(row)
+        settle(1500)
+        shoot("ai-log-inserted")
 
 
 @step

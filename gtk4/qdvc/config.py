@@ -30,6 +30,8 @@ DEFAULTS: dict = {
     "panel_height": 220,
     "sidebar_shown": True,
     "panel_shown": False,
+    "rightbar_shown": True,
+    "rightbar_width": 240,
     # Appearance
     "density": "compact",            # compact | standard
     "color_scheme": "system",        # system | light | dark
@@ -51,11 +53,14 @@ DEFAULTS: dict = {
     "insert_final_newline": False,
     "auto_save": "off",              # off | focus
     "zoom": 0,                       # editor font size offset in points
+    "line_height": 0,                # percent of the font size; 0: the font's own spacing
     # Files
     "show_hidden_files": True,
     "explorer_exclude": ".git, .hg, .svn, CVS, .DS_Store, Thumbs.db, __pycache__",
     "search_exclude": "node_modules, bower_components, .flatpak-builder, *.min.js, *.map",
     "use_gitignore": True,
+    # Git
+    "git_location": "bundled",       # bundled | host (only matters in the Flatpak)
     # Terminal
     "terminal_location": "host",     # host | sandbox (only matters in the Flatpak)
     "terminal_shell": "",            # empty: the user's login shell
@@ -68,6 +73,7 @@ CHOICES = {
     "color_scheme": ("system", "light", "dark"),
     "auto_save": ("off", "focus"),
     "terminal_location": ("host", "sandbox"),
+    "git_location": ("bundled", "host"),
 }
 
 MAX_RECENT = 15

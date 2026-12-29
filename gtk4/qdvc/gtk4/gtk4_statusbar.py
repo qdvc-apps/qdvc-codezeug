@@ -18,6 +18,9 @@ class StatusBar(Gtk.Box):
 
         self.folder = self._button("folder-symbolic", "Show Explorer", "win.show-explorer")
         self.append(self.folder)
+        self.branch = self._button("cz-branch-symbolic", "Source Control (Ctrl+Shift+G)", "win.show-scm")
+        self.branch.set_visible(False)
+        self.append(self.branch)
         self.message = label("", "cz-status-text", ellipsize=True, hexpand=True)
         self.append(self.message)
 
@@ -136,6 +139,18 @@ class StatusBar(Gtk.Box):
     def update(self) -> None:
         win = self.window
         ws = win.active_workspace()
+        st = ws.git.status if ws is not None and ws.git.is_repo else None
+        self.branch.set_visible(st is not None)
+        if st is not None:
+            name = st.branch or (st.oid[:8] if st.oid else "no commits")
+            extra = ""
+            if st.upstream and (st.ahead or st.behind):
+                extra = f"  ↑{st.ahead} ↓{st.behind}"
+            n = st.count
+            self.branch._label.set_text(name + extra + (f"  ●{n}" if n else ""))
+            self.branch.set_tooltip_text(f"Branch {name}" + (f", {n} changed file{'s' if n != 1 else ''}" if n else "")
+                                         + (f"\n{st.ahead} ahead, {st.behind} behind {st.upstream} (as of the last "
+                                            "fetch outside this app)" if st.upstream else ""))
         if ws is None:
             self.folder.set_visible(False)
         else:

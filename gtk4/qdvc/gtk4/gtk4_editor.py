@@ -1,8 +1,10 @@
 """The editor area of a workspace: editor groups side by side (Split
 Editor), each with a VS Code-style tab strip and a stack of editor views.
 
-* EditorView: one tab's content, a GtkSourceView (plus minimap and find
-  bar) on a Document. Two views can share one document (a split).
+* TabContent: what a tab shows. EditorView is the text editor; the
+  Markdown preview and the diff view (other modules) are TabContents too.
+* EditorView: a GtkSourceView (plus minimap and find bar) on a Document.
+  Two views can share one document (a split).
 * Tab: the tab itself: icon, name, the folder that tells same-named files
   apart, and a close button that shows a dot while the file is modified.
   Single-clicking a file in the explorer opens it in a *preview* tab
@@ -27,14 +29,62 @@ DND_PREFIX = "cz-tab:"
 
 # ---------------------------------------------------------------------------
 
-class EditorView(Gtk.Box):
-    def __init__(self, group: "EditorGroup", doc):
+class TabContent(Gtk.Box):
+    """Base of everything a tab can show. ``identity`` names what is shown,
+    so opening the same thing again activates the existing tab."""
+
+    is_editor = False
+    icon_name = "text-x-generic-symbolic"
+
+    def __init__(self, group: "EditorGroup", doc=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.group = group
         self.doc = doc
         self.window = group.area.ws.window
         self.key = str(id(self))
         self.preview = False
+
+    @property
+    def identity(self) -> str:
+        return self.key
+
+    @property
+    def path(self) -> str | None:
+        return self.doc.path if self.doc is not None else None
+
+    def tab_title(self) -> str:
+        return self.doc.title if self.doc is not None else ""
+
+    def tab_description(self) -> str:
+        return ""
+
+    def tab_icon(self) -> str:
+        return self.icon_name
+
+    def tab_tooltip(self) -> str:
+        return display_path(self.path) if self.path else self.tab_title()
+
+    def is_dirty(self) -> bool:
+        return False
+
+    def focus(self) -> None:
+        self.grab_focus()
+
+    def cursor(self) -> tuple[int, int]:
+        return 0, 0
+
+    def apply_prefs(self) -> None:
+        pass
+
+    def destroy_view(self) -> None:
+        pass
+
+
+class EditorView(TabContent):
+    is_editor = True
+
+    def __init__(self, group: "EditorGroup", doc):
+        super().__init__(group, doc)
         self._handlers = []
 
         # Notice for files changed or deleted on disk
@@ -70,6 +120,13 @@ class EditorView(Gtk.Box):
         self.findbar = FindBar(self)
         self.overlay.add_overlay(self.findbar)
 
+        from ..recordkeeping import is_log_path
+        self.logbar = None
+        if is_log_path(doc.path, group.area.ws.root):
+            from .gtk4_recordkeeping import LogBar
+            self.logbar = LogBar(self)
+            self.append(self.logbar)
+
         self.message = Adw.StatusPage(icon_name="text-x-generic-symbolic")
         self.message.add_css_class("compact")
         self.open_anyway = Gtk.Button(label="Open Anyway", halign=Gtk.Align.CENTER)
@@ -97,6 +154,24 @@ class EditorView(Gtk.Box):
         self.apply_prefs()
         self._on_doc_state()
         self._show_content()
+
+    # ------------------------------------------------------------------ tab
+
+    @property
+    def identity(self) -> str:
+        return "file:" + (self.doc.path or self.doc.title)
+
+    def tab_title(self) -> str:
+        return self.doc.title
+
+    def tab_description(self) -> str:
+        return self.group.area.ws.tab_description(self.doc)
+
+    def tab_icon(self) -> str:
+        return file_icon_name(self.doc.path or "untitled.txt")
+
+    def is_dirty(self) -> bool:
+        return self.doc.modified
 
     # ------------------------------------------------------------------ state
 
@@ -223,6 +298,8 @@ class EditorView(Gtk.Box):
             except TypeError:
                 pass
         self._handlers.clear()
+        if self.logbar is not None:
+            self.logbar.destroy()
         self.findbar._drop_context()
         self.window.unregister_view(self)
 
@@ -230,7 +307,7 @@ class EditorView(Gtk.Box):
 # ---------------------------------------------------------------------------
 
 class Tab(Gtk.Box):
-    def __init__(self, view: EditorView):
+    def __init__(self, view: TabContent):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         self.view = view
         self.add_css_class("cz-tab")
@@ -272,23 +349,23 @@ class Tab(Gtk.Box):
             "close-right": lambda: self.view.group.close_to_right(self.view),
             "close-saved": lambda: self.view.group.close_saved(),
             "close-all": lambda: self.view.group.close_all(),
-            "copy-path": lambda: self.view.window.copy_path(self.view.doc.path, relative=False),
-            "copy-relative-path": lambda: self.view.window.copy_path(self.view.doc.path, relative=True),
-            "reveal": lambda: self.view.group.area.ws.reveal_in_explorer(self.view.doc.path),
+            "copy-path": lambda: self.view.window.copy_path(self.view.path, relative=False),
+            "copy-relative-path": lambda: self.view.window.copy_path(self.view.path, relative=True),
+            "reveal": lambda: self.view.group.area.ws.reveal_in_explorer(self.view.path),
             "split": lambda: self.view.group.area.split(self.view),
             "keep-open": lambda: self.view.group.pin(self.view),
         })
         self.refresh()
 
     def refresh(self) -> None:
-        doc = self.view.doc
-        self.title.set_text(doc.title)
-        desc = self.view.group.area.ws.tab_description(doc)
+        v = self.view
+        self.title.set_text(v.tab_title())
+        desc = v.tab_description()
         self.desc.set_text(desc)
         self.desc.set_visible(bool(desc))
-        self.icon.set_from_icon_name(file_icon_name(doc.path or "untitled.txt"))
-        self.set_tooltip_text(display_path(doc.path) if doc.path else doc.title)
-        if doc.modified:
+        self.icon.set_from_icon_name(v.tab_icon())
+        self.set_tooltip_text(v.tab_tooltip())
+        if v.is_dirty():
             self.add_css_class("modified")
         else:
             self.remove_css_class("modified")
@@ -303,7 +380,7 @@ class Tab(Gtk.Box):
         self._update_close_icon()
 
     def _update_close_icon(self) -> None:
-        dot = self.view.doc.modified and not self._hover
+        dot = self.view.is_dirty() and not self._hover
         self.close.set_icon_name("media-record-symbolic" if dot else "window-close-symbolic")
 
     def set_active(self, on: bool) -> None:
@@ -374,8 +451,13 @@ class EditorGroup(Gtk.Box):
 
         actions = hbox(0, "cz-group-actions")
         actions.set_valign(Gtk.Align.CENTER)
+        self.md_button = icon_button("cz-markdown-preview-symbolic", "Open Preview to the Side (Ctrl+Shift+V)",
+                                     "win.markdown-preview-side")
+        self.md_button.set_visible(False)
+        actions.append(self.md_button)
         actions.append(icon_button("cz-split-symbolic", "Split Editor Right (Ctrl+\\)",
-                                   on_click=lambda: self.area.split(self.active)))
+                                   on_click=lambda: self.area.split(self.active if self.active is not None
+                                                                    and self.active.is_editor else None)))
         more = Gtk.MenuButton(icon_name="view-more-symbolic")
         more.add_css_class("flat")
         more.set_tooltip_text("More Actions")
@@ -429,7 +511,13 @@ class EditorGroup(Gtk.Box):
 
     def view_for_doc(self, doc) -> EditorView | None:
         for v in self.views:
-            if v.doc is doc:
+            if v.is_editor and v.doc is doc:
+                return v
+        return None
+
+    def view_for_identity(self, identity: str) -> TabContent | None:
+        for v in self.views:
+            if v.identity == identity:
                 return v
         return None
 
@@ -474,15 +562,17 @@ class EditorGroup(Gtk.Box):
                 self.activate(nxt, focus=False)
         if not self.views:
             self.stack.set_visible_child_name("__empty__")
+            self.update_actions_box()
             self.area.notify_active()
 
-    def remove_view(self, view: EditorView) -> None:
+    def remove_view(self, view: TabContent) -> None:
         """Remove and destroy a view (no questions asked)."""
-        if view.doc.path:
+        if view.is_editor and view.doc.path:
             self.area.ws.remember_closed(view.doc.path, *view.cursor())
         self.detach_view(view)
         view.destroy_view()
-        self.area.ws.release_doc(view.doc)
+        if view.doc is not None:
+            self.area.ws.release_doc(view.doc)
         self.area.ws.refresh_tab_labels()
         if not self.views:
             self.area.group_emptied(self)
@@ -503,9 +593,15 @@ class EditorGroup(Gtk.Box):
             t.set_active(True)
             idle_once(self._scroll_tab_into_view, t)
         self.stack.set_visible_child(view)
+        self.update_actions_box()
         self.area.set_active(self, view)
         if focus:
             idle_once(view.focus)
+
+    def update_actions_box(self) -> None:
+        from ..markdown import is_markdown_path
+        v = self.active
+        self.md_button.set_visible(bool(v is not None and v.is_editor and is_markdown_path(v.doc.path)))
 
     def _scroll_tab_into_view(self, tab: Tab) -> None:
         if tab.get_parent() is None:
@@ -543,12 +639,16 @@ class EditorGroup(Gtk.Box):
             if then:
                 then(ok)
 
-        if view.doc.modified and ws.view_count(view.doc) == 1:
+        if view.is_editor and view.doc.modified and ws.editor_count(view.doc) == 1:
             def answer(choice):
                 if choice == "save":
                     ws.save_doc(view.doc, lambda ok: (self.remove_view(view) if ok else None, done(ok)))
                 elif choice == "discard":
+                    doc = view.doc
                     self.remove_view(view)
+                    # A preview still showing the document goes back to what is on disk.
+                    if ws.view_count(doc) > 0 and doc.path:
+                        doc.reload()
                     done(True)
                 else:
                     done(False)
@@ -577,7 +677,7 @@ class EditorGroup(Gtk.Box):
         self.close_many(self.views[i + 1:])
 
     def close_saved(self) -> None:
-        self.close_many([v for v in self.views if not v.doc.modified])
+        self.close_many([v for v in self.views if not v.is_dirty()])
 
     def close_all(self, then=None) -> None:
         self.close_many(list(self.views), then)
@@ -602,7 +702,7 @@ class EditorGroup(Gtk.Box):
             sibling = self.tabs[self.views[idx - 1].key] if idx > 0 else None
             self.tabs_box.reorder_child_after(tab, sibling)
             return True
-        existing = self.view_for_doc(view.doc)
+        existing = self.view_for_identity(view.identity)
         if existing is not None:
             # The document is already open here: just close the dragged copy.
             src.remove_view(view)
@@ -734,7 +834,8 @@ class EditorArea(Gtk.Box):
     def notify_active(self) -> None:
         self.ws.window.on_active_changed(self.ws)
 
-    def active_view(self) -> EditorView | None:
+    def active_view(self) -> TabContent | None:
+        """The active group's active tab, whatever it shows."""
         return self.active_group.active if self.active_group else None
 
     def all_views(self) -> list[EditorView]:
@@ -751,7 +852,8 @@ class EditorArea(Gtk.Box):
                 self.set_active(g, None)
                 g.grab_focus()
         elif n == len(self.groups):
-            self.split(self.active_view())
+            v = self.active_view()
+            self.split(v if v is not None and v.is_editor else None)
 
     # ------------------------------------------------------------------ opening
 
@@ -767,7 +869,7 @@ class EditorArea(Gtk.Box):
         index = None
         if preview:
             old = group.preview_view()
-            if old is not None and not old.doc.modified:
+            if old is not None and not old.is_dirty():
                 index = group.views.index(old)
                 group.remove_view(old)
                 if group not in self.groups:      # the group closed itself: fall back
@@ -780,6 +882,8 @@ class EditorArea(Gtk.Box):
 
     def split(self, source: EditorView | None = None) -> EditorGroup:
         source = source or self.active_view()
+        if source is not None and not source.is_editor:
+            source = None
         base = source.group if source is not None else self.active_group
         idx = self.groups.index(base) + 1 if base in self.groups else len(self.groups)
         g = self.add_group(idx)
@@ -791,6 +895,39 @@ class EditorArea(Gtk.Box):
         else:
             self.set_active(g, None)
         return g
+
+    def open_content(self, identity: str, factory, group: EditorGroup | None = None, preview: bool = False,
+                     focus: bool = True) -> TabContent:
+        """Show the content named ``identity`` in ``group``: activate it if
+        it is already there, else build it with ``factory(group)``. A preview
+        replaces the group's current preview tab, as for files."""
+        group = group or self.active_group or self.groups[0]
+        view = group.view_for_identity(identity)
+        if view is not None:
+            if not preview:
+                group.pin(view)
+            group.activate(view, focus=focus)
+            return view
+        index = None
+        if preview:
+            old = group.preview_view()
+            if old is not None and not old.is_dirty():
+                index = group.views.index(old)
+                group.remove_view(old)
+                if group not in self.groups:
+                    group = self.active_group or self.groups[0]
+                    index = None
+        view = factory(group)
+        view.preview = preview
+        group.add_view(view, index, focus=focus)
+        return view
+
+    def group_right_of(self, group: EditorGroup) -> EditorGroup:
+        """The group to the right of ``group``, created if there is none."""
+        i = self.groups.index(group) if group in self.groups else len(self.groups) - 1
+        if i + 1 < len(self.groups):
+            return self.groups[i + 1]
+        return self.add_group(i + 1)
 
     def refresh_tabs(self) -> None:
         for g in self.groups:

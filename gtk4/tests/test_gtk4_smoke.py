@@ -57,6 +57,12 @@ def wait_for(pred, seconds=5.0):
     return pred()
 
 A = os.path.join(TMP, "alpha"); B = os.path.join(TMP, "beta")
+os.environ.update(GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="T", GIT_COMMITTER_EMAIL="t@e",
+                  GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+def git_out(*args):
+    import subprocess
+    return subprocess.run(["git", *args], cwd=A, capture_output=True, text=True).stdout.strip()
 
 def first_run():
     app.window.open_folder(A)
@@ -112,11 +118,16 @@ def first_run():
     check(g2.active is not None and g2.active.doc is p2.doc, "split shows same document")
     check(ws.view_count(p2.doc) == 2, "document shown twice")
 
-    # Toggle comment through the window command (needs editor focus rule bypassed).
+    # Toggle comment through the window command (the focus rule is bypassed
+    # by run_action, as for the Command Palette), on and off again.
+    p2.doc.place_cursor(1, 0)
     win.run_action("win.toggle-comment")
     spin()
-    first = p2.doc.text().split("\n")[0]
-    check(first.startswith("# # edited") or first.startswith("# edited"), f"comment toggled: {first!r}")
+    lines = p2.doc.text().split("\n")
+    check(lines[1] == "# def helper():", f"comment toggled on: {lines[1]!r}")
+    win.run_action("win.toggle-comment")
+    spin()
+    check(p2.doc.text().split("\n")[1] == "def helper():", "comment toggled off")
 
     # Find in Files and Replace All: one file open (changed in its buffer),
     # one only on disk.
@@ -163,6 +174,57 @@ def first_run():
     with open(p + ".bak", "w") as f:
         f.write("changed outside\n")
     check(wait_for(lambda: "changed outside" in v3.doc.text(), 4), "external change reloaded")
+
+    # Git: the folder is a repository (made by the test); stage and commit
+    # through Source Control, with "stage everything?" answered yes.
+    check(wait_for(lambda: ws.git.is_repo and ws.git.status is not None, 6), "repository detected")
+    if ws.git.status is not None:
+        changed = {e.path for e in ws.git.status.entries}
+        check("notes.md" in changed, f"status lists changes: {sorted(changed)}")
+    ws.scm.message.get_buffer().set_text("[AI-assisted] [fix] Replace needles\n\nCo-authored-by: C <c@x>")
+    win.confirm = lambda h, b, a, cb, destructive=False: cb(True)
+    ws.scm.commit()
+    win.confirm = orig_confirm
+    check(wait_for(lambda: git_out("log", "-1", "--format=%s") == "[AI-assisted] [fix] Replace needles", 8),
+          "commit made through Source Control")
+    check(wait_for(lambda: ws.git.status is not None and not ws.git.status.staged, 5), "nothing staged after commit")
+
+    # Markdown preview to the side, and the outline.
+    md = ws.open_file(os.path.join(A, "notes.md"))
+    wait_for(lambda: md.doc.loaded_ok)
+    win.act_markdown_preview_side()
+    spin(0.6)
+    pv = [v for v in ws.area.all_views() if type(v).__name__ == "MarkdownPreview"]
+    check(len(pv) == 1, "preview opened")
+    if pv:
+        text = pv[0].buffer.get_text(pv[0].buffer.get_start_iter(), pv[0].buffer.get_end_iter(), True)
+        check(text.startswith("Notes"), f"preview rendered: {text[:40]!r}")
+        check(pv[0].group is not md.group, "preview in another group")
+    py = ws.open_file(os.path.join(A, "src", "util.py"))
+    spin(0.8)
+    names = [s.name for s in ws.rightbar.outline._symbols]
+    check(names == ["helper"], f"outline: {names}")
+
+    # An AI assistance log that records the first commit.
+    first = git_out("rev-list", "--max-parents=0", "HEAD")
+    logp = os.path.join(A, "ai-assistance-logs", "2026-01-01-claude.md")
+    os.makedirs(os.path.dirname(logp))
+    with open(logp, "w") as f:
+        f.write("# 2026-01-01 Conversation with Claude\n\nOpus\n\n## 1. User request\n\nGo.\n\n"
+                "## 2. LLM response\n\nDone.\n\n_Committed as " + first + "_\n\n## 3. User request\n\n"
+                "Replace.\n\n## 4. LLM response\n\nDone.\n")
+    lv = ws.open_file(logp)
+    check(wait_for(lambda: lv.logbar is not None and "Checking" not in lv.logbar.summary.get_label(), 6),
+          "log validated")
+    if lv.logbar is not None:
+        problems = [(i.severity, i.message) for i in lv.logbar.issues if i.severity != "info"]
+        check(problems == [], f"log problems: {problems}")
+        lv.go_to(18, 0)
+        newest = git_out("rev-parse", "HEAD")
+        lv.logbar.insert_commit(newest)
+        check(("_Committed as " + newest + "_") in lv.doc.text(), "commit line inserted")
+        check(wait_for(lambda: not any(i.message.startswith("The latest response") for i in lv.logbar.issues), 6),
+              "inserted record satisfies the latest response")
 
     # Leave without questions; keep the session.
     for w in win.workspaces:
@@ -238,6 +300,12 @@ class WindowTests(unittest.TestCase):
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(p, "wb") as f:
                     f.write(data)
+            if shutil.which("git"):
+                env = dict(os.environ, GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="T",
+                           GIT_COMMITTER_EMAIL="t@e", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+                for cmd in (["init", "-q", "-b", "main"], ["add", "-A"],
+                            ["commit", "-q", "-m", "[AI-assisted] [feat] Start\n\nCo-authored-by: C <c@x>"]):
+                    subprocess.run(["git", *cmd], cwd=a, env=env, check=True, capture_output=True)
             os.makedirs(os.path.join(tmp, "beta"))
             with open(os.path.join(tmp, "beta", "readme.txt"), "w") as f:
                 f.write("beta\n")

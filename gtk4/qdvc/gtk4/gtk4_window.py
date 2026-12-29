@@ -12,13 +12,15 @@ from __future__ import annotations
 
 import os
 
-from gi.repository import Adw, Gio, GLib, Gtk, GtkSource
+from gi.repository import Adw, Gio, GLib, Gtk, GtkSource, Pango
 
 from .. import APP_NAME
 from ..naming import display_path
 from ..session import SessionState
 from ..textutil import toggle_block_comment, toggle_line_comment
 from . import gtk4_actions as A
+from .gtk4_diffview import open_file_changes
+from .gtk4_mdpreview import open_preview
 from .gtk4_palette import Palette
 from .gtk4_statusbar import StatusBar
 from .gtk4_util import (Debouncer, action_group, clear_box, esc, font_with_zoom, hbox, icon_button, idle_once,
@@ -117,11 +119,14 @@ class MainWindow(Adw.ApplicationWindow):
         bar.append(self.window_title)
         self.sidebar_toggle = icon_button("sidebar-show-symbolic", "Toggle Side Bar (Ctrl+B)", "win.toggle-sidebar")
         self.panel_toggle = icon_button("cz-panel-bottom-symbolic", "Toggle Panel (Ctrl+J)", "win.toggle-panel")
+        self.rightbar_toggle = icon_button("sidebar-show-right-symbolic",
+                                           "Toggle Secondary Side Bar: Outline and Git History (Ctrl+Alt+B)",
+                                           "win.toggle-rightbar")
         self.menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic", primary=True)
         self.menu_button.add_css_class("flat")
         self.menu_button.set_tooltip_text("Main Menu")
         self.menu_button.set_menu_model(self._primary_menu())
-        for w in (self.sidebar_toggle, self.panel_toggle, self.menu_button):
+        for w in (self.sidebar_toggle, self.panel_toggle, self.rightbar_toggle, self.menu_button):
             w.set_valign(Gtk.Align.CENTER)
             bar.append(w)
         bar.append(Gtk.WindowControls(side=Gtk.PackType.END))
@@ -133,9 +138,18 @@ class MainWindow(Adw.ApplicationWindow):
                                         on_click=lambda: self._activity("explorer"), toggle=True)
         self.act_search = icon_button("system-search-symbolic", "Search (Ctrl+Shift+F)",
                                       on_click=lambda: self._activity("search"), toggle=True)
+        self.act_scm = icon_button("cz-scm-symbolic", "Source Control (Ctrl+Shift+G)",
+                                   on_click=lambda: self._activity("scm"), toggle=True)
+        self.scm_badge = label("", "cz-badge", xalign=0.5)
+        self.scm_badge.set_halign(Gtk.Align.END)
+        self.scm_badge.set_valign(Gtk.Align.END)
+        self.scm_badge.set_can_target(False)
+        self.scm_badge.set_visible(False)
+        scm_overlay = Gtk.Overlay(child=self.act_scm)
+        scm_overlay.add_overlay(self.scm_badge)
         self.act_terminal = icon_button("cz-terminal-symbolic", "Terminal (Ctrl+`)",
                                         on_click=lambda: self._activity("terminal"), toggle=True)
-        for b in (self.act_explorer, self.act_search):
+        for b in (self.act_explorer, self.act_search, scm_overlay):
             self.activity.append(b)
         self.activity.append(Gtk.Box(vexpand=True))
         self.activity.append(self.act_terminal)
@@ -182,6 +196,8 @@ class MainWindow(Adw.ApplicationWindow):
             [("Save", "win.save"), ("Save As…", "win.save-as"), ("Save All", "win.save-all")],
             [("Go to File…", "win.quick-open"), ("Show All Commands", "win.command-palette"),
              ("Find in Files", "win.find-in-files")],
+            [("Show Source Control", "win.show-scm"), ("Toggle Secondary Side Bar", "win.toggle-rightbar"),
+             ("Markdown: Open Preview to the Side", "win.markdown-preview-side")],
             [("Split Editor Right", "win.split-editor"), ("Toggle Word Wrap", "win.toggle-word-wrap"),
              ("Toggle Minimap", "win.toggle-minimap"), ("Toggle Compact Layout", "win.toggle-density")],
             [("Close Editor", "win.close-tab"), ("Close Folder", "win.close-workspace")],
@@ -263,7 +279,8 @@ class MainWindow(Adw.ApplicationWindow):
     def apply_prefs(self) -> None:
         cfg = self.config
         self.styles.set_density(cfg.get("density"))
-        self.styles.set_editor_font(font_with_zoom(cfg.get("editor_font"), cfg.get("zoom")))
+        self.styles.set_editor_font(font_with_zoom(cfg.get("editor_font"), cfg.get("zoom")),
+                                    cfg.int_in("line_height", 0, 300))
         scheme = {"light": Adw.ColorScheme.FORCE_LIGHT, "dark": Adw.ColorScheme.FORCE_DARK}.get(
             cfg.get("color_scheme"), Adw.ColorScheme.DEFAULT)
         self.style_manager.set_color_scheme(scheme)
@@ -331,26 +348,35 @@ class MainWindow(Adw.ApplicationWindow):
         return self.current
 
     def active_view(self):
+        """The active tab if it is a text editor (what editing commands act on)."""
+        v = self.active_tab()
+        return v if v is not None and v.is_editor else None
+
+    def active_tab(self):
+        """The active tab, whatever it shows (an editor, a preview, a diff)."""
         return self.current.area.active_view() if self.current is not None else None
 
     def on_active_changed(self, ws) -> None:
         if ws is not None and ws is not self.current:
             return
         view = self.active_view()
+        tab = self.active_tab()
         self.statusbar.update()
         A.update(self, self.actions)
         self._sync_doc_actions(view)
         title = APP_NAME
         if self.current is not None:
             title = f"{self.current.name} — {APP_NAME}"
-            if view is not None:
-                title = f"{'● ' if view.doc.modified else ''}{view.doc.title} — {title}"
+            if tab is not None:
+                title = f"{'● ' if tab.is_dirty() else ''}{tab.tab_title()} — {title}"
         self.set_title(title)
-        self.window_title.set_text(view.doc.title if view is not None else "")
-        self.window_title.set_tooltip_text(view.doc.path if view is not None and view.doc.path else None)
+        self.window_title.set_text(tab.tab_title() if tab is not None else "")
+        self.window_title.set_tooltip_text(tab.path if tab is not None and tab.path else None)
+        for ws in ([self.current] if self.current is not None else []):
+            ws.active_changed()
 
     def on_doc_state(self, view) -> None:
-        if view is self.active_view():
+        if view is self.active_tab():
             self.on_active_changed(self.current)
 
     def update_status(self) -> None:
@@ -383,7 +409,22 @@ class MainWindow(Adw.ApplicationWindow):
         tab = WorkspaceTab(self, ws)
         ws.tab = tab
         self.ws_box.append(tab)
+        ws.git.connect("changed", lambda *_a: self._on_git_changed(ws))
         return ws
+
+    def _on_git_changed(self, ws) -> None:
+        if ws is not self.current:
+            return
+        self._update_scm_badge()
+        self.statusbar.update()
+        A.update(self, self.actions)
+
+    def _update_scm_badge(self) -> None:
+        ws = self.current
+        st = ws.git.status if ws is not None else None
+        n = st.count if st is not None else 0
+        self.scm_badge.set_text(str(n) if n < 1000 else "999+")
+        self.scm_badge.set_visible(n > 0)
 
     def find_workspace(self, root: str | None) -> WorkspaceView | None:
         for ws in self.workspaces:
@@ -438,7 +479,9 @@ class MainWindow(Adw.ApplicationWindow):
             w.tab.set_active(w is ws)
         idle_once(self._scroll_ws_tab, ws.tab)
         self.sync_activity_bar()
+        self._update_scm_badge()
         self.on_active_changed(ws)
+        ws.git.refresh_soon()
         v = ws.area.active_view()
         if v is not None:
             idle_once(v.focus)
@@ -575,6 +618,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.config.set("window_height", self.get_height())
 
     def _on_active_changed(self) -> None:
+        if self.is_active() and self.current is not None:
+            self.current.git.refresh_soon()
         if not self.is_active() and self.config.get("auto_save") == "focus":
             for ws in self.workspaces:
                 for d in ws.unsaved_docs():
@@ -607,6 +652,21 @@ class MainWindow(Adw.ApplicationWindow):
         d.set_default_response("save")
         d.set_close_response("cancel")
         d.connect("response", lambda _d, r: callback(r))
+        d.present(self)
+
+    def show_error(self, heading: str, message: str) -> None:
+        d = Adw.AlertDialog(heading=heading)
+        text = Gtk.Label(label=message.strip()[:4000], xalign=0.0, wrap=True, selectable=True)
+        text.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        text.add_css_class("monospace")
+        text.set_max_width_chars(70)
+        sw = Gtk.ScrolledWindow(child=text)
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_max_content_height(260)
+        sw.set_propagate_natural_height(True)
+        d.set_extra_child(sw)
+        d.add_response("ok", "Close")
+        d.set_close_response("ok")
         d.present(self)
 
     def ask_overwrite(self, doc, callback) -> None:
@@ -706,6 +766,10 @@ class MainWindow(Adw.ApplicationWindow):
         if which == "terminal":
             ws.set_panel_visible(not ws.panel.get_visible())
             return
+        if which == "scm" and ws.sidebar_view() != "scm":
+            ws.show_scm()
+            self.config.set("sidebar_shown", True)
+            return
         if ws.sidebar_view() == which:
             ws.set_sidebar(None)
         else:
@@ -721,6 +785,7 @@ class MainWindow(Adw.ApplicationWindow):
             view = ws.sidebar_view() if ws else None
             self.act_explorer.set_active(view == "explorer")
             self.act_search.set_active(view == "search")
+            self.act_scm.set_active(view == "scm")
             self.act_terminal.set_active(bool(ws and ws.panel.get_visible()))
         finally:
             self._syncing = False
@@ -793,7 +858,7 @@ class MainWindow(Adw.ApplicationWindow):
                      lambda ok: v.doc.reload() if ok else None, destructive=True)
 
     def act_close_tab(self) -> None:
-        v = self._view()
+        v = self.active_tab()
         if v is not None:
             v.group.close_view(v)
         elif self.current is not None and len(self.current.area.groups) > 1:
@@ -1147,7 +1212,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _zoom(self, value: int) -> None:
         self.config.set("zoom", max(-6, min(24, value)))
-        self.styles.set_editor_font(font_with_zoom(self.config.get("editor_font"), self.config.get("zoom")))
+        self.styles.set_editor_font(font_with_zoom(self.config.get("editor_font"), self.config.get("zoom")),
+                                    self.config.int_in("line_height", 0, 300))
         for ws in self.workspaces:
             ws.panel.apply_prefs()
 
@@ -1194,6 +1260,110 @@ class MainWindow(Adw.ApplicationWindow):
             v.doc.indent_overridden = False
             v.doc.detect_indent()
             v.doc.emit("state-changed")
+
+    def act_toggle_rightbar(self) -> None:
+        ws = self.current
+        if ws is not None:
+            on = not ws.rightbar.get_visible()
+            self.config.set("rightbar_shown", on)
+            for w in self.workspaces:
+                w.set_rightbar_visible(on)
+
+    def act_show_scm(self) -> None:
+        if self.current is not None:
+            self.current.show_scm()
+
+    # Markdown -----------------------------------------------------------------
+
+    def act_markdown_preview_side(self) -> None:
+        v = self._view()
+        if v is not None:
+            open_preview(v.doc.ws, v.doc, side=True)
+
+    def act_markdown_preview(self) -> None:
+        v = self._view()
+        if v is not None:
+            open_preview(v.doc.ws, v.doc, side=False, focus=True)
+
+    # Git --------------------------------------------------------------------------
+
+    def _repo_file(self):
+        v = self._view()
+        ws = self.current
+        if v is None or ws is None or not ws.git.is_repo or not v.doc.path:
+            return None, None
+        return ws, ws.git.rel(v.doc.path)
+
+    def act_git_commit(self) -> None:
+        if self.current is not None:
+            self.current.show_scm()
+            self.current.scm.commit()
+
+    def act_git_commit_amend(self) -> None:
+        if self.current is not None:
+            self.current.show_scm()
+            self.current.scm.amend_prefill()
+            self.confirm("Amend the Last Commit?", "The staged changes, and the message in Source Control if you "
+                         "wrote one, replace the last commit. Don't amend a commit you have already pushed.",
+                         "Amend", lambda ok: ok and self.current.scm.commit(amend=True))
+
+    def act_git_stage_all(self) -> None:
+        if self.current is not None:
+            self.current.git.stage_all()
+
+    def act_git_unstage_all(self) -> None:
+        if self.current is not None:
+            self.current.git.unstage_all()
+
+    def act_git_refresh(self) -> None:
+        if self.current is not None:
+            self.current.git.refresh_now()
+
+    def act_git_init(self) -> None:
+        if self.current is not None:
+            self.current.git.init_repository()
+
+    def act_git_stage_file(self) -> None:
+        ws, rel = self._repo_file()
+        if ws is not None:
+            ws.git.stage([rel])
+
+    def act_git_unstage_file(self) -> None:
+        ws, rel = self._repo_file()
+        if ws is not None:
+            ws.git.unstage([rel])
+
+    def act_git_open_changes(self) -> None:
+        ws, rel = self._repo_file()
+        if ws is None:
+            return
+        st = ws.git.status
+        entry = next((e for e in (st.entries if st else []) if e.path == rel), None)
+        if entry is None:
+            self.toast("This file has no changes.")
+            return
+        staged = entry.staged and not entry.unstaged
+        open_file_changes(ws, rel, staged=staged, untracked=entry.kind == "untracked",
+                          group=ws.area.group_right_of(ws.area.active_group), preview=True)
+
+    def act_git_file_history(self) -> None:
+        ws = self.current
+        if ws is not None:
+            ws.show_rightbar(history=True)
+            ws.rightbar.history.file_btn.set_active(True)
+
+    # Recordkeeping --------------------------------------------------------------
+
+    def act_log_validate(self) -> None:
+        v = self._view()
+        if v is not None and getattr(v, "logbar", None) is not None:
+            v.logbar.validate()
+            v.logbar.summary.popup()
+
+    def act_log_insert_commit(self) -> None:
+        v = self._view()
+        if v is not None and getattr(v, "logbar", None) is not None:
+            v.logbar.insert_button.popup()
 
     # Explorer -----------------------------------------------------------------
 

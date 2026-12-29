@@ -23,7 +23,11 @@ from .. import ui_prefs as U
 
 # What each action needs: "none", "ws" (an open workspace), "folder" (a
 # workspace with a folder), "view" (an active editor), "file" (an active
-# editor whose document has a path), "editor" (an editor with the focus).
+# editor whose document has a path), "editor" (an editor with the focus),
+# "markdown" (an active editor on a Markdown file), "repo" (a workspace in a
+# Git repository), "norepo" (a folder that isn't), "repo-file" (an active
+# editor on a file in the repository), "log" (an active editor on an AI
+# assistance log).
 NEEDS: dict[str, str] = {
     "new-file": "none", "open-file": "none", "open-folder": "none",
     "save": "view", "save-as": "view", "save-all": "ws", "revert": "file",
@@ -43,6 +47,12 @@ NEEDS: dict[str, str] = {
     "zoom-reset": "none", "toggle-density": "none", "change-language": "view",
     "change-indentation": "view", "new-folder": "folder", "collapse-explorer": "folder",
     "refresh-explorer": "folder", "detect-indentation": "view",
+    "toggle-rightbar": "ws", "show-scm": "folder",
+    "markdown-preview-side": "markdown", "markdown-preview": "markdown",
+    "git-commit": "repo", "git-commit-amend": "repo", "git-stage-all": "repo", "git-unstage-all": "repo",
+    "git-refresh": "repo", "git-init": "norepo", "git-stage-file": "repo-file", "git-unstage-file": "repo-file",
+    "git-open-changes": "repo-file", "git-file-history": "repo-file",
+    "log-validate": "log", "log-insert-commit": "log",
     **{f"workspace-{n}": "ws" for n in range(1, 10)},
     **{f"focus-group-{n}": "ws" for n in range(1, 4)},
 }
@@ -136,6 +146,18 @@ def available(window, name: str, palette: bool = False) -> bool:
         ok = view is not None and view.doc.path is not None
     elif need == "editor":
         ok = view is not None and (palette or window.editor_focused)
+    elif need == "markdown":
+        from ..markdown import is_markdown_path
+        ok = view is not None and is_markdown_path(view.doc.path)
+    elif need == "repo":
+        ok = ws is not None and ws.git.is_repo
+    elif need == "norepo":
+        ok = ws is not None and ws.root is not None and ws.git.detected and not ws.git.is_repo
+    elif need == "repo-file":
+        ok = ws is not None and ws.git.is_repo and view is not None and bool(view.doc.path) \
+            and view.doc.path.startswith(ws.git.top + "/")
+    elif need == "log":
+        ok = view is not None and getattr(view, "logbar", None) is not None
     else:
         ok = True
     return ok
