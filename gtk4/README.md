@@ -12,7 +12,8 @@ VTE, packaged as a Flatpak for local use.
   bar switch between them (Alt+1…9, Ctrl+Alt+Page Up/Down); `+` opens
   another folder (Ctrl+Shift+O). Files opened without a folder get a
   workspace of their own.
-- **Explorer.** A lazy tree that follows changes on disk. Single-click
+- **Explorer.** A lazy tree that follows changes on disk, and selects the
+  active tab's file (opening its folders) as you switch tabs. Single-click
   opens a file in a *preview* tab (italic), which the next single-click
   replaces. Editing a file, double-clicking it or double-clicking its tab
   keeps it open. Right-click for New File/Folder, Rename (F2), Move to Trash
@@ -24,7 +25,10 @@ VTE, packaged as a Flatpak for local use.
   trim whitespace, and zoom (Ctrl++/−/0). Encoding and line endings are
   detected and kept, and so is a missing final newline (unless Preferences
   asks for one). An unmodified file that changes on disk is reloaded
-  quietly; a modified one asks whether to reload.
+  quietly; a modified one asks whether to reload. Typing a bracket or quote
+  over a selection wraps it, and so do `*`, `_`, `` ` `` and `~` in
+  Markdown, keeping it selected: select a word and type `*` twice to make it
+  bold (Preferences › Editor › Wrap Selections).
 - **Tabs and split editors.** VS Code-style tabs: a dot marks unsaved
   changes, middle-click closes, and you can drag to reorder or onto another
   group. Ctrl+\\ splits the editor to the right, and Ctrl+1/2/3 focus the
@@ -40,7 +44,10 @@ VTE, packaged as a Flatpak for local use.
   Ctrl+G goes to a line.
 - **Terminal.** Ctrl+\` toggles a terminal panel in the folder, and
   Ctrl+Shift+\` adds another. In the Flatpak the shell runs on your computer
-  (outside the sandbox) by default, so your own tools are there. While a
+  (outside the sandbox) by default, so your own tools are there. It runs
+  inside `script` (or, where the computer has no `script`, a small relay in
+  its `python3`), so it has a terminal your computer can name and `tty`
+  works. While a
   terminal has the focus, the app gives up its shortcuts so the shell gets
   Ctrl+W, Ctrl+L, Ctrl+P and the rest; only the panel, palette, Quick Open,
   folder and group switching shortcuts stay with the app.
@@ -55,11 +62,13 @@ VTE, packaged as a Flatpak for local use.
   network support.
 - **Markdown preview** (Ctrl+Shift+V, or the preview button in the tab
   strip). It opens in a second column by default, as VS Code's "Open
-  Preview to the Side" does, and updates as you type and scrolls with the
-  editor. It shows headings, lists, task lists, quotes, code, tables, rules
-  and local images, without a web view, and fetches nothing. Links open
-  files, jump to headings or open in your browser. Double-click the preview
-  to move the editor there.
+  Preview to the Side" does, and updates as you type. Scrolling the editor
+  scrolls the preview and the other way round. Switching to another
+  Markdown file's tab shows that file in the preview. It shows headings,
+  lists, task lists, quotes, code, tables, rules and local images, without
+  a web view, and fetches nothing. Links open files, jump to headings or
+  open in your browser. Double-click the preview to move the editor there.
+  Its font and line spacing are in Preferences › Markdown.
 - **Secondary side bar** on the right (Ctrl+Alt+B, or the title-bar button).
   The **Outline** of the active file is on top: Python, Markdown headings,
   and common declarations in JavaScript/TypeScript, Rust, Go, C/C++, Java,
@@ -79,12 +88,22 @@ VTE, packaged as a Flatpak for local use.
   are listed (click one to go there) and underlined in the text. **Insert
   Commit Line** writes `_Committed as <hash>_` at the cursor's line, offering
   the commits no log records yet first. Commits in the Git history panel
-  can be inserted from their right-click menu too.
+  can be inserted from their right-click menu too. **Paste Questions**
+  takes a clarifying-questions exchange copied from the AI tool (each
+  question on a line with its answer below, the questions separated by
+  blank lines) and writes it in the form the QDVC logs use: each question in
+  bold with a line break after it, under a numbered "Clarifying questions"
+  heading after the turn the cursor is in (renumbering the turns after it).
+  **New AI Assistance Log…** (main menu or Command Palette) asks which tool
+  the session is with, and the model, and starts today's log for it:
+  `2026-12-31-claude.md` titled `# 2026-12-31 Conversation with Claude`, or
+  `-1`, `-2`… for another session that day.
 - **Status bar.** Branch and changes, cursor position, indentation (click to
   change), encoding, line endings (click to change) and language (click to
   change).
 - **Compact or Standard density** (Preferences › General, or the Command
-  Palette's "Toggle Compact Layout"). Light, dark or follow the system;
+  Palette's "Toggle Compact Layout"). The activity bar's icons are 32px in
+  both. Light, dark or follow the system;
   syntax themes for each. The editor's **line height** is a setting
   (Preferences › Editor › Line Height: a percentage of the font size, or 0
   for the font's own spacing).
@@ -96,6 +115,10 @@ VTE, packaged as a Flatpak for local use.
 ![A Markdown preview to the side, with the Outline and Git history on the right](docs/screenshots/markdown-preview.png)
 
 ![An AI assistance log with its bar: a typo found, and the commit line to insert](docs/screenshots/ai-log.png)
+
+![Clarifying questions pasted into a log, under a numbered heading, with the preview following the log](docs/screenshots/ai-log-clarifying.png)
+
+![Starting today's AI assistance log: the tool, the model, and the file it will create](docs/screenshots/new-ai-log.png)
 
 ![Compact and Standard densities side by side](docs/screenshots/density-comparison.png)
 

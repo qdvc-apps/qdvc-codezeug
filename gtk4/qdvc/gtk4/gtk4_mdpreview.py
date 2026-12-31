@@ -1,10 +1,15 @@
 """Markdown preview: a tab that renders a Markdown document natively (a
 read-only Gtk.TextView with tags; tables, rules and images as embedded
-widgets), updated as you type and scrolled along with the editor, as VS
-Code's preview is. There is no web view and nothing is fetched: remote
-images show as their alt text. Links open in the editor (files), scroll
-the preview (#headings) or open in the browser (web addresses).
-Double-clicking the preview moves the editor to that place.
+widgets), updated as you type, as VS Code's preview is. Scrolling either
+the editor or the preview scrolls the other to the same place: whichever
+the user last scrolled, clicked or typed in leads, so the two never chase
+each other. A preview to the side of its editor follows the active
+Markdown editor: switching to another Markdown file's tab shows that file.
+There is no web view and nothing is fetched: remote images show as their
+alt text. Links open in the editor (files), scroll the preview (#headings)
+or open in the browser (web addresses). Double-clicking the preview moves
+the editor to that place. Its font and line spacing are preferences
+(Styles.set_markdown_font).
 """
 
 from __future__ import annotations
@@ -66,7 +71,10 @@ class MarkdownPreview(TabContent):
         self._dark = None
         self._sync_view = None
         self._sync_handler = 0
-        self._syncing = False
+        self._applying = False          # while this preview sets one of the two scroll positions
+        self._lead = "editor"           # the side the user last scrolled, clicked or typed in
+        self._editor_controllers: list[tuple[Gtk.Widget, Gtk.EventController]] = []
+        self.follows = True             # to the side of its editor: show the active Markdown editor's file
 
         click = Gtk.GestureClick()
         click.connect("released", self._on_click)
@@ -76,11 +84,50 @@ class MarkdownPreview(TabContent):
         tv.add_controller(motion)
 
         self._render_soon = Debouncer(250, self.render)
+        self._connect_doc()
+        self._dark_handler = self.window.style_manager.connect("notify::dark", lambda *_a: self.render())
+        pv = self.scroller.get_vadjustment()
+        pv.connect("value-changed", lambda *_a: self._sync_from_preview())
+        self._watch(self.scroller, "preview", self._preview_widgets())
+        self.render()
+        idle_once(self.attach_scroll_sync)
+
+    def _connect_doc(self) -> None:
+        doc = self.doc
         self._handler = doc.buffer.connect("changed", lambda *_a: self._render_soon())
         self._state = doc.connect("state-changed", lambda *_a: self.group.tab_for(self) and
                                   self.group.tab_for(self).refresh())
-        self._dark_handler = self.window.style_manager.connect("notify::dark", lambda *_a: self.render())
-        self.render()
+
+    def _disconnect_doc(self) -> None:
+        for obj, hid in ((self.doc.buffer, self._handler), (self.doc, self._state)):
+            try:
+                obj.disconnect(hid)
+            except TypeError:
+                pass
+
+    def show_doc(self, doc) -> None:
+        """Preview ``doc`` instead (the active Markdown editor changed). If
+        another tab in this group already previews it, that one comes to the
+        front instead."""
+        if doc is self.doc:
+            return
+        other = self.group.view_for_identity("mdpreview:" + (doc.path or doc.title))
+        if other is not None and other is not self:
+            self.group.activate(other, focus=False)
+            return
+        old = self.doc
+        self._render_soon.cancel()
+        self._disconnect_doc()
+        self.detach_scroll_sync()
+        self.doc = doc
+        self._connect_doc()
+        self._lead = "editor"
+        self.render(keep_position=False)
+        tab = self.group.tab_for(self)
+        if tab is not None:
+            tab.refresh()
+        doc.ws.release_doc(old)
+        doc.ws.refresh_tab_labels()
         idle_once(self.attach_scroll_sync)
 
     # ------------------------------------------------------------------ tab
@@ -100,12 +147,11 @@ class MarkdownPreview(TabContent):
 
     def destroy_view(self) -> None:
         self._render_soon.cancel()
-        for obj, hid in ((self.doc.buffer, self._handler), (self.doc, self._state),
-                         (self.window.style_manager, self._dark_handler)):
-            try:
-                obj.disconnect(hid)
-            except TypeError:
-                pass
+        self._disconnect_doc()
+        try:
+            self.window.style_manager.disconnect(self._dark_handler)
+        except TypeError:
+            pass
         self.detach_scroll_sync()
 
     # ------------------------------------------------------------------ tags
@@ -173,10 +219,10 @@ class MarkdownPreview(TabContent):
 
     # ------------------------------------------------------------------ rendering
 
-    def render(self) -> None:
+    def render(self, keep_position: bool = True) -> None:
         text = self.doc.text()
         vadj = self.scroller.get_vadjustment()
-        pos = vadj.get_value()
+        pos = vadj.get_value() if keep_position else 0
         blocks = M.parse(text)
         buf = self.buffer
         self.embedded = []          # the buffer removes anchored widgets with their anchors
@@ -198,7 +244,13 @@ class MarkdownPreview(TabContent):
             buf.delete(start, end)
         if not blocks:
             buf.insert_with_tags(buf.get_end_iter(), "Nothing to preview yet.", self._tag("dim"))
-        GLib.idle_add(lambda: (vadj.set_value(min(pos, vadj.get_upper() - vadj.get_page_size())), False)[1])
+        def restore():
+            self._applying = True
+            vadj.set_value(min(pos, vadj.get_upper() - vadj.get_page_size()))
+            self._applying = False
+            if not keep_position:
+                self._sync_from_editor()
+        idle_once(restore)
         self.fit_children(self.tv.get_width())
 
     def _end(self) -> Gtk.TextIter:
@@ -454,6 +506,36 @@ class MarkdownPreview(TabContent):
                 best = best or v
         return best
 
+    def _preview_widgets(self) -> list:
+        """The preview's own widgets whose use makes the preview lead."""
+        return [self.scroller.get_vscrollbar(), self.tv]
+
+    def _watch(self, scrolled: Gtk.ScrolledWindow, lead: str, others: list, keep=None) -> None:
+        """Make ``lead`` the leading side whenever the user scrolls
+        ``scrolled`` or clicks or types in it or in ``others``."""
+        def set_lead(*_a):
+            self._lead = lead
+        controllers = []
+        wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
+        wheel.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        wheel.connect("scroll-begin", set_lead)
+        wheel.connect("scroll", lambda *_a: (set_lead(), False)[1])
+        controllers.append((scrolled, wheel))
+        for w in others:
+            if w is None:
+                continue
+            click = Gtk.GestureClick(button=0)
+            click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            click.connect("pressed", set_lead)
+            keys = Gtk.EventControllerKey()
+            keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            keys.connect("key-pressed", lambda *_a: (set_lead(), False)[1])
+            controllers += [(w, click), (w, keys)]
+        for w, c in controllers:
+            w.add_controller(c)
+        if keep is not None:
+            keep.extend(controllers)
+
     def attach_scroll_sync(self) -> None:
         v = self._editor()
         if v is self._sync_view:
@@ -465,6 +547,8 @@ class MarkdownPreview(TabContent):
         self._sync_view = v
         self._sync_adj = adj
         self._sync_handler = adj.connect("value-changed", lambda *_a: self._sync_from_editor())
+        self._watch(v.scrolled, "editor", [v.view, v.minimap, v.scrolled.get_vscrollbar()],
+                    keep=self._editor_controllers)
 
     def detach_scroll_sync(self) -> None:
         if self._sync_handler:
@@ -472,38 +556,84 @@ class MarkdownPreview(TabContent):
                 self._sync_adj.disconnect(self._sync_handler)
             except TypeError:
                 pass
+        for w, c in self._editor_controllers:
+            w.remove_controller(c)
+        self._editor_controllers = []
         self._sync_handler = 0
         self._sync_view = None
 
+    def _marks(self) -> list[tuple[int, float]]:
+        """(source line, y in the preview) for each block, in order."""
+        return [(line, self._mark_y(mark)) for line, mark in self.source_marks]
+
     def _sync_from_editor(self) -> None:
         v = self._sync_view
-        if v is None or not self.source_marks or v.get_root() is None:
+        if self._applying or self._lead != "editor" or v is None or not self.source_marks or v.get_root() is None:
             return
         adj = self._sync_adj
         it, _top = v.view.get_line_at_y(int(adj.get_value()))
         top_line = it.get_line()
-        # The block that starts at or before the top line, and the next one.
-        before = self.source_marks[0]
-        after = None
-        for line, mark in self.source_marks:
-            if line <= top_line:
-                before = (line, mark)
-            else:
-                after = (line, mark)
-                break
-        y0 = self._mark_y(before[1])
-        y = y0
+        before, after = _bracket(self._marks(), top_line, key=0)
+        y = before[1]
         if after is not None and after[0] > before[0]:
             frac = (top_line - before[0]) / (after[0] - before[0])
-            y = y0 + (self._mark_y(after[1]) - y0) * max(0.0, min(1.0, frac))
+            y = before[1] + (after[1] - before[1]) * max(0.0, min(1.0, frac))
+        pv = self.scroller.get_vadjustment()
         if adj.get_value() <= 0:
             y = 0
+        elif adj.get_value() >= adj.get_upper() - adj.get_page_size() - 1:
+            y = pv.get_upper()                   # the editor's end: the preview's end
+        self._set(pv, y)
+
+    def _sync_from_preview(self) -> None:
+        v = self._sync_view
+        if self._applying or self._lead != "preview" or v is None or not self.source_marks or \
+                v.get_root() is None:
+            return
         pv = self.scroller.get_vadjustment()
-        pv.set_value(max(0, min(y, pv.get_upper() - pv.get_page_size())))
+        y = pv.get_value()
+        before, after = _bracket(self._marks(), y, key=1)
+        line = float(before[0])
+        if after is not None and after[1] > before[1]:
+            frac = (y - before[1]) / (after[1] - before[1])
+            line = before[0] + (after[0] - before[0]) * max(0.0, min(1.0, frac))
+        adj = self._sync_adj
+        if y <= 0:
+            target = 0
+        elif y >= pv.get_upper() - pv.get_page_size() - 1:
+            target = adj.get_upper()
+        else:
+            b = v.view.get_buffer()
+            whole = int(line)
+            ok, it = b.get_iter_at_line(whole)
+            if not ok:
+                it = b.get_end_iter()
+            y0, h0 = v.view.get_line_yrange(it)
+            target = y0 + h0 * (line - whole)
+        self._set(adj, target)
+
+    def _set(self, adj: Gtk.Adjustment, value: float) -> None:
+        self._applying = True
+        try:
+            adj.set_value(max(0, min(value, adj.get_upper() - adj.get_page_size())))
+        finally:
+            self._applying = False
 
     def _mark_y(self, mark) -> float:
         rect = self.tv.get_iter_location(self.buffer.get_iter_at_mark(mark))
         return rect.y
+
+
+def _bracket(points: list[tuple], value: float, key: int):
+    """The last point whose ``key`` field is at or before ``value`` (or the
+    first point), and the point after it (or None)."""
+    before = points[0]
+    for i, p in enumerate(points):
+        if p[key] <= value:
+            before = p
+        else:
+            return before, p
+    return before, None
 
 
 def _markup(nodes: list[M.Inline]) -> str:

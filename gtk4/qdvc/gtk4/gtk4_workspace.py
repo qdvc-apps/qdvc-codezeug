@@ -36,6 +36,7 @@ class WorkspaceView(Gtk.Box):
         self.closed_files: list[tuple[str, int, int]] = []
         self._recent: list[str] = []
         self._labels: dict[str, str] = {}
+        self._revealed: str | None = None     # the file the explorer last selected for the active tab
 
         # Quick Open's file list, built on a worker thread when first needed
         # and rebuilt after the explorer sees changes.
@@ -123,8 +124,32 @@ class WorkspaceView(Gtk.Box):
         self.window.config.set("rightbar_shown", True)
 
     def active_changed(self) -> None:
-        """The active tab changed: the right side bar follows it."""
-        self.rightbar.set_view(self.area.active_view())
+        """The active tab changed: the right side bar, the explorer's
+        selection and any preview to the side follow it."""
+        view = self.area.active_view()
+        self.rightbar.set_view(view)
+        if view is not None and view.is_editor:
+            self._follow_markdown(view)
+        path = view.path if view is not None else None
+        if path != self._revealed:
+            self._revealed = path
+            if path and self.root and path.startswith(self.root + os.sep):
+                # Without switching the side bar or taking the focus: just the
+                # selection, as VS Code's explorer.autoReveal does.
+                idle_once(self.explorer.reveal, path)
+
+    def _follow_markdown(self, view) -> None:
+        """A preview that is the visible tab of another group shows the
+        Markdown file whose editor just became active."""
+        from ..markdown import is_markdown_path
+        from .gtk4_mdpreview import MarkdownPreview
+        lang = view.doc.buffer.get_language()
+        if not (is_markdown_path(view.doc.path) or (lang is not None and lang.get_id() == "markdown")):
+            return
+        for g in self.area.groups:
+            p = g.active
+            if g is not view.group and isinstance(p, MarkdownPreview) and p.follows and p.doc is not view.doc:
+                p.show_doc(view.doc)
 
     def show_scm(self) -> None:
         self.set_sidebar("scm")

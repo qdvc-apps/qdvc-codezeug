@@ -170,6 +170,9 @@ BASE_CSS = """
 .cz-activitybar button { border-radius: 0; margin: 0; padding: 0; opacity: 0.55; box-shadow: none; }
 .cz-activitybar button:hover { opacity: 0.85; background: none; }
 .cz-activitybar button:checked { opacity: 1; background: none; box-shadow: inset 2px 0 @accent_color; }
+/* 32px icons, twice GTK's 16; the symbolic SVGs scale. */
+.cz-activitybar button { -gtk-icon-size: 32px; }
+.cz-activitybar .cz-badge { margin: 0 6px 6px 0; }
 
 .cz-sidebar { background-color: @sidebar_bg_color; color: @sidebar_fg_color; }
 .cz-section-header { font-weight: bold; font-size: 0.78em; letter-spacing: 0.04em; }
@@ -296,7 +299,6 @@ textview.cz-commit-message, textview.cz-commit-message > text { background: tran
 .cz-issue-list > row { padding: 0; border-radius: 4px; }
 .cz-hash { font-family: monospace; font-size: 0.9em; opacity: 0.7; }
 .cz-section-header-label { font-weight: bold; font-size: 0.75em; letter-spacing: 0.04em; opacity: 0.65; }
-textview.cz-md-text { font-size: 1.05em; }
 .cz-md-table { border: 1px solid alpha(currentColor, 0.18); border-radius: 4px; margin: 4px 0 8px 0; }
 .cz-md-cell { padding: 4px 10px; border-right: 1px solid alpha(currentColor, 0.10);
               border-bottom: 1px solid alpha(currentColor, 0.10); }
@@ -334,7 +336,7 @@ row > box.header > box.title { margin-top: 3px; margin-bottom: 3px; }
 preferencespage > scrolledwindow > viewport > clamp > box { margin-top: 12px; margin-bottom: 12px; border-spacing: 16px; }
 listview > row, list > row { padding: 1px; }
 
-.cz-activitybar button { min-width: 38px; min-height: 36px; }
+.cz-activitybar button { min-width: 52px; min-height: 48px; }
 .cz-section-header { min-height: 24px; padding: 0 2px 0 10px; }
 .cz-section-header button { min-width: 20px; min-height: 20px; padding: 1px; }
 listview.cz-tree > row { min-height: 21px; padding: 0 4px 0 2px; }
@@ -351,7 +353,7 @@ listview.cz-results > row { min-height: 20px; padding: 0 4px 0 2px; }
 STANDARD_CSS = """
 .cz-titlebar { min-height: 46px; padding: 0 6px; }
 .cz-titlebar > box { border-spacing: 6px; }
-.cz-activitybar button { min-width: 46px; min-height: 44px; }
+.cz-activitybar button { min-width: 58px; min-height: 56px; }
 .cz-section-header { min-height: 34px; padding: 0 6px 0 12px; }
 .cz-section-header button { min-width: 26px; min-height: 26px; }
 listview.cz-tree > row { min-height: 30px; padding: 0 6px 0 4px; }
@@ -381,6 +383,7 @@ class Styles:
         self.compact = _provider(COMPACT_CSS)
         self.standard = _provider(STANDARD_CSS)
         self.font = Gtk.CssProvider()
+        self.md_font = Gtk.CssProvider()
         self._density = None
         prio = Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         Gtk.StyleContext.add_provider_for_display(self.display, self.base, prio)
@@ -388,6 +391,7 @@ class Styles:
         # (APPLICATION - 1, the minimap slider's colour), below the user's
         # gtk.css (STYLE_PROVIDER_PRIORITY_USER).
         Gtk.StyleContext.add_provider_for_display(self.display, self.font, prio + 50)
+        Gtk.StyleContext.add_provider_for_display(self.display, self.md_font, prio + 50)
 
     def set_density(self, density: str) -> None:
         if density == self._density:
@@ -412,10 +416,24 @@ class Styles:
                "textview.GtkSourceMap slider { background-color: alpha(currentColor, 0.07); }\n"
                "textview.GtkSourceMap slider:hover { background-color: alpha(currentColor, 0.12); }\n"
                "textview.GtkSourceMap slider.dragging { background-color: alpha(currentColor, 0.18); }")
-        if hasattr(self.font, "load_from_string"):
-            self.font.load_from_string(css)
-        else:
-            self.font.load_from_data(css.encode())
+        _load(self.font, css)
+
+
+    def set_markdown_font(self, desc: Pango.FontDescription | None, line_height: int = 0) -> None:
+        """The Markdown preview's font (None: the system's, a little larger)
+        and line height, as a percentage of the font size (0: the font's own
+        spacing). On the text view, so wrapped lines and the tables and
+        images in it follow too; headings and code scale from it."""
+        font = font_css(desc) if desc is not None else "font-size: 1.05em;"
+        lh = f" line-height: {line_height / 100:g};" if line_height else ""
+        _load(self.md_font, "textview.cz-md-text { " + font + lh + " }")
+
+
+def _load(provider: Gtk.CssProvider, css: str) -> None:
+    if hasattr(provider, "load_from_string"):
+        provider.load_from_string(css)
+    else:
+        provider.load_from_data(css.encode())
 
 
 def font_css(desc: Pango.FontDescription) -> str:

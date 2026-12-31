@@ -14,7 +14,7 @@ sys.path.insert(0, ROOT)
 from qdvc import (config, fileindex, fuzzy, gitcore, markdown, naming, outline, recordkeeping, search,  # noqa: E402
                   session, textutil, ui_prefs)
 from qdvc.ignore import IgnoreRules, compile_rule, matches_any  # noqa: E402
-from qdvc.platform_utils import terminal_command  # noqa: E402
+from qdvc.platform_utils import HOST_RELAY, terminal_command  # noqa: E402
 
 
 class IgnoreTests(unittest.TestCase):
@@ -393,10 +393,59 @@ class TablesTests(unittest.TestCase):
         argv = terminal_command("/w", "host", "", flatpak=True)
         self.assertEqual(argv[:2], ["flatpak-spawn", "--host"])
         self.assertIn("--directory=/w", argv)
-        self.assertIn("script -qfc", argv[-1])        # a host terminal, so ttyname() works
+        i = argv.index("-c")
+        self.assertIn("script -qfc", argv[i + 1])     # a host terminal, so ttyname() works
+        self.assertIn('python3 -c "$1"', argv[i + 1])  # …or the relay, where the host has no script
+        self.assertEqual(argv[i + 2:], ["sh", HOST_RELAY])
         argv = terminal_command("/w", "sandbox", "", flatpak=True)
         self.assertNotIn("flatpak-spawn", argv)
         self.assertEqual(terminal_command("/w", "host", "zsh -i", flatpak=False), ["zsh", "-i"])
+
+
+class HostRelayTests(unittest.TestCase):
+    """The relay that stands in for `script` on hosts without it, driven
+    through a real terminal as flatpak-spawn would start it: as the leader
+    of a session whose controlling terminal is ours."""
+
+    def test_shell_gets_a_terminal_of_its_own(self):
+        import fcntl
+        import select
+        import struct
+        import subprocess
+        import termios
+        master, slave = os.openpty()
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        home = tempfile.mkdtemp()
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-c", HOST_RELAY, "/bin/sh"], stdin=slave, stdout=slave, stderr=slave,
+                start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+                env={"HOME": home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "ENV": ""}, close_fds=True)
+            os.close(slave)
+            os.write(master, b"echo T=$(tty) S=$(stty size) X=$SHELL; exit 7\r")
+            out = b""
+            while proc.poll() is None or select.select([master], [], [], 0)[0]:
+                if select.select([master], [], [], 5)[0]:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    out += chunk
+                elif proc.poll() is None:
+                    proc.kill()
+                    self.fail("the relay didn't finish: " + out.decode(errors="replace"))
+            self.assertEqual(proc.wait(5), 7)          # the shell's exit status comes back
+            text = out.decode(errors="replace")
+            m = re.search(r"T=(\S+) S=(\d+ \d+) X=(\S+)", text)
+            self.assertIsNotNone(m, text)
+            self.assertTrue(m.group(1).startswith("/dev/"), text)   # a terminal with a name
+            self.assertEqual(m.group(2), "30 100")                   # the window size came along
+            self.assertEqual(m.group(3), "/bin/sh")
+        finally:
+            os.close(master)
+            shutil.rmtree(home)
 
 
 class MarkdownTests(unittest.TestCase):
@@ -623,6 +672,78 @@ class RecordkeepingTextTests(unittest.TestCase):
         self.assertEqual(new.split("\n")[at], "_Committed as " + "a" * 40 + "_")
         new, at = self.R.insert_commit_line("Done.\n\n\n## 3. X", 2, "b" * 40)
         self.assertEqual(new, "Done.\n\n_Committed as " + "b" * 40 + "_\n\n## 3. X")
+
+    # The exchange as the user pasted it (UR.1 of the 2026-12-31 log), and the
+    # form QDVC Empirics' 2026-11-11-claude-1.md log has it in.
+    PASTED = ("Should the workspace YAML store the text of each selection (the quote), or only its position?\n"
+              "Store quotes (Recommended)\n\nHow should PDF empirical files be coded?\nNative PDF pages\r\n\r\n"
+              "Which extras should go into this first version? (Code colours are already planned.)\n"
+              "Interpretation memos, File coding status\n")
+    FORMATTED = ("**Should the workspace YAML store the text of each selection (the quote), or only its "
+                 "position?**  \nStore quotes (Recommended)\n\n**How should PDF empirical files be coded?**  \n"
+                 "Native PDF pages\n\n**Which extras should go into this first version? (Code colours are "
+                 "already planned.)**  \nInterpretation memos, File coding status")
+
+    def test_format_clarifying(self):
+        self.assertEqual(self.R.format_clarifying(self.PASTED), self.FORMATTED)
+        self.assertEqual(self.R.format_clarifying("**Already bold?**\nYes"), "**Already bold?**  \nYes")
+        self.assertEqual(self.R.format_clarifying("  \n\n"), "")
+
+    def test_clarifying_starts_a_turn_and_renumbers(self):
+        log = ("# 2026-12-31 Conversation with Claude\n\nOpus 5.5 High\n\n## 1. User request\n\nDo it.\n\n\n"
+               "## 2. LLM response\n\nDone.\n\n## 3. User request\n\nMore.\n")
+        plan = self.R.plan_clarifying(log, 5, self.PASTED)     # the cursor on the request's heading
+        new = self.R.apply_line_edits(log, plan.edits)
+        self.assertEqual(new, "# 2026-12-31 Conversation with Claude\n\nOpus 5.5 High\n\n## 1. User request\n\n"
+                              "Do it.\n\n## 2. Clarifying questions\n\n" + self.FORMATTED + "\n\n"
+                              "## 3. LLM response\n\nDone.\n\n## 4. User request\n\nMore.\n")
+        self.assertTrue(plan.heading)
+        self.assertEqual(plan.renumbered, 2)
+        self.assertEqual(new.split("\n")[plan.focus_line], "## 2. Clarifying questions")
+        # Only that the last request has no response and no commit is recorded: no A3 numbering
+        # problem, and no A4 note for the bold form.
+        self.assertEqual(self.check(new, "2026-12-31-claude.md"), [(23, "info", "A3"), (19, "info", "B4")])
+
+    def test_clarifying_at_the_end_and_into_a_clarifying_turn(self):
+        log = "# T\n\nm\n\n## 1. User request\n\nDo it.\n"
+        new = self.R.apply_line_edits(log, self.R.plan_clarifying(log, 6, "Q one?\nA one").edits)
+        self.assertEqual(new, "# T\n\nm\n\n## 1. User request\n\nDo it.\n\n## 2. Clarifying questions\n\n"
+                              "**Q one?**  \nA one\n")
+        plan = self.R.plan_clarifying(new, 9, "Q two?\nA two")
+        self.assertFalse(plan.heading)
+        self.assertEqual(self.R.apply_line_edits(new, plan.edits),
+                         "# T\n\nm\n\n## 1. User request\n\nDo it.\n\n## 2. Clarifying questions\n\n"
+                         "**Q one?**  \nA one\n\n**Q two?**  \nA two\n")
+        self.assertIsNone(self.R.plan_clarifying(log, 6, "\n\n"))
+
+    def test_new_log(self):
+        import datetime
+        d = datetime.date(2026, 12, 31)
+        self.assertEqual(self.R.tool_slug("ChatGPT"), "chatgpt")
+        self.assertEqual(self.R.tool_slug("Google AI Mode"), "google-ai-mode")
+        self.assertEqual(self.R.new_log_name([], d, "claude"), "2026-12-31-claude.md")
+        self.assertEqual(self.R.new_log_name(["2026-12-31-claude.md"], d, "claude"), "2026-12-31-claude-1.md")
+        self.assertEqual(self.R.new_log_name(["2026-12-31-claude.md", "2026-12-31-claude-1.md"], d, "claude"),
+                         "2026-12-31-claude-2.md")
+        text, line = self.R.new_log_text(d, "Claude", "Opus 5.5 High")
+        self.assertEqual(text, "# 2026-12-31 Conversation with Claude\n\nOpus 5.5 High\n\n## 1. User request\n\n\n")
+        self.assertEqual(line, 6)
+        self.assertEqual([i.rule for i in self.R.check_text("2026-12-31-claude.md", text)], ["A3"])  # no response yet
+        root = tempfile.mkdtemp()
+        try:
+            self.assertEqual(self.R.default_log_dir(root), os.path.join(root, "ai-assistance-logs"))
+            os.makedirs(os.path.join(root, "gtk4", "ai-assistance-logs"))
+            os.makedirs(os.path.join(root, "vibe-coding"))
+            self.assertEqual(self.R.default_log_dir(root), os.path.join(root, "vibe-coding"))
+            folder = os.path.join(root, "vibe-coding")
+            for name, model in (("2026-12-29-claude.md", "Opus 5.5 High"), ("2026-12-30-claude-1.md", "Opus 5.6"),
+                                ("2026-12-30-claude.md", "Old"), ("2026-12-31-gemini.md", "Gemini 3")):
+                with open(os.path.join(folder, name), "w") as f:
+                    f.write(f"# {name[:10]} Conversation\n\n{model}\n\n## 1. User request\n")
+            self.assertEqual(self.R.last_model(folder, "claude"), "Opus 5.6")
+            self.assertEqual(self.R.last_model(folder, "chatgpt"), "")
+        finally:
+            shutil.rmtree(root)
 
 
 class NoNetworkTests(unittest.TestCase):

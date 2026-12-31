@@ -192,7 +192,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _primary_menu(self) -> Gio.Menu:
         return menu(
-            [("New File", "win.new-file"), ("Open File…", "win.open-file"), ("Open Folder…", "win.open-folder")],
+            [("New File", "win.new-file"), ("New AI Assistance Log…", "win.new-ai-log"),
+             ("Open File…", "win.open-file"), ("Open Folder…", "win.open-folder")],
             [("Save", "win.save"), ("Save As…", "win.save-as"), ("Save All", "win.save-all")],
             [("Go to File…", "win.quick-open"), ("Show All Commands", "win.command-palette"),
              ("Find in Files", "win.find-in-files")],
@@ -281,6 +282,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.styles.set_density(cfg.get("density"))
         self.styles.set_editor_font(font_with_zoom(cfg.get("editor_font"), cfg.get("zoom")),
                                     cfg.int_in("line_height", 0, 300))
+        md_font = None if cfg.get("markdown_font_follows_system") else \
+            Pango.FontDescription.from_string(cfg.get("markdown_font") or "Sans 11")
+        self.styles.set_markdown_font(md_font, cfg.int_in("markdown_line_height", 0, 300))
         scheme = {"light": Adw.ColorScheme.FORCE_LIGHT, "dark": Adw.ColorScheme.FORCE_DARK}.get(
             cfg.get("color_scheme"), Adw.ColorScheme.DEFAULT)
         self.style_manager.set_color_scheme(scheme)
@@ -1364,6 +1368,16 @@ class MainWindow(Adw.ApplicationWindow):
         v = self._view()
         if v is not None and getattr(v, "logbar", None) is not None:
             v.logbar.insert_button.popup()
+
+    def act_log_paste_questions(self) -> None:
+        v = self._view()
+        if v is not None and getattr(v, "logbar", None) is not None:
+            v.logbar.paste_clarifying()
+
+    def act_new_ai_log(self) -> None:
+        if self.current is not None and self.current.root:
+            from .gtk4_recordkeeping import new_log_dialog
+            new_log_dialog(self, self.current)
 
     # Explorer -----------------------------------------------------------------
 

@@ -301,6 +301,12 @@ def markdown_preview():
     win().act_markdown_preview_side()
     settle(1200)
     shoot("markdown-preview")
+    # The preview to the side follows the active Markdown editor.
+    w.open_file(os.path.join(demo, "README.md"), group=w.area.groups[0])
+    settle(1200)
+    shoot("markdown-preview-follows")
+    w.open_file(os.path.join(demo, "docs", "guide.md"), group=w.area.groups[0])
+    settle(800)
 
 
 @step
@@ -326,6 +332,31 @@ def ai_log():
         v.logbar._pick_commit(row)
         settle(1500)
         shoot("ai-log-inserted")
+
+
+CLARIFYING = ("Should escape velocity use the body's mean radius or its equatorial radius?\n"
+              "Mean radius (Recommended)\n\nWhich units should the result be in?\nkm/s\n")
+
+
+@step
+def ai_log_clarifying():
+    w = ws()
+    w.open_file(os.path.join(demo, "ai-assistance-logs", "2026-12-29-claude.md"))
+    settle(800)
+    v = win().active_view()
+    v.doc.buffer.set_text(LOG)
+    v.go_to(14, 0)                       # "Add escape velocity."
+    settle(200)
+    v.logbar.insert_clarifying(CLARIFYING)
+    settle(1500)
+    shoot("ai-log-clarifying")
+
+
+@step
+def new_ai_log():
+    win().act_new_ai_log()
+    settle(600)
+    dialog_shot("new-ai-log")
 
 
 @step

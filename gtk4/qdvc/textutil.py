@@ -114,3 +114,30 @@ def trailing_whitespace_spans(text: str) -> list[tuple[int, int]]:
 
 def strip_trailing_whitespace(text: str) -> str:
     return re.sub(r"[ \t]+(?=\r?\n|\Z)", "", text)
+
+
+# Typing one of these over a selection wraps the selection (VS Code's
+# autoSurround): brackets and quotes in every file, and Markdown's emphasis,
+# code and strikethrough marks in Markdown.
+SURROUND_PAIRS = {"(": ")", "[": "]", "{": "}", '"': '"', "'": "'"}
+SURROUND_MARKDOWN = {"*": "*", "_": "_", "`": "`", "~": "~"}
+
+
+def surround_closer(char: str, markdown: bool) -> str | None:
+    """What closes ``char`` when it is typed over a selection, or None if
+    typing it should replace the selection as usual."""
+    if char in SURROUND_PAIRS:
+        return SURROUND_PAIRS[char]
+    if markdown:
+        return SURROUND_MARKDOWN.get(char)
+    return None
+
+
+def surround(text: str, start: int, end: int, char: str, markdown: bool) -> tuple[str, int, int] | None:
+    """``text`` with ``text[start:end]`` wrapped in ``char`` and its closer,
+    and the new bounds of the wrapped text (still selected, so typing ``*``
+    again makes it bold)."""
+    close = surround_closer(char, markdown)
+    if close is None or start == end:
+        return None
+    return text[:start] + char + text[start:end] + close + text[end:], start + len(char), end + len(char)

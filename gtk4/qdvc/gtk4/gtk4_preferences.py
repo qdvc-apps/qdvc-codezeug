@@ -75,16 +75,16 @@ def _entry(group, cfg, key, title, apply) -> Adw.EntryRow:
     return row
 
 
-def _font(group, cfg, key, title, subtitle, apply) -> Adw.ActionRow:
+def _font(group, cfg, key, title, subtitle, apply, monospace: bool = True) -> Adw.ActionRow:
     row = Adw.ActionRow(title=esc(title), subtitle=esc(subtitle) if subtitle else "")
     dialog = Gtk.FontDialog(title=title)
     btn = Gtk.FontDialogButton(dialog=dialog, valign=Gtk.Align.CENTER)
     btn.set_level(Gtk.FontLevel.FONT)
     btn.set_font_desc(Pango.FontDescription.from_string(cfg.get(key)))
-    # Offer only monospaced families.
-    filt = Gtk.CustomFilter.new(lambda obj: not hasattr(obj, "is_monospace") or obj.is_monospace()
-                                if isinstance(obj, Pango.FontFamily) else True)
-    dialog.set_filter(filt)
+    if monospace:                     # offer only monospaced families
+        filt = Gtk.CustomFilter.new(lambda obj: not hasattr(obj, "is_monospace") or obj.is_monospace()
+                                    if isinstance(obj, Pango.FontFamily) else True)
+        dialog.set_filter(filt)
 
     def changed(b, _p):
         desc = b.get_font_desc()
@@ -129,6 +129,10 @@ def preferences(win) -> None:
     _spin(g, cfg, "line_height", "Line Height",
           "Percent of the font size (150 for 1.5); 0 uses the font's own spacing", 0, 300, apply, step=5)
     page.add(g)
+    g = Adw.PreferencesGroup(title="Typing")
+    _switch(g, cfg, "surround_selection", "Wrap Selections",
+            "Typing a bracket or quote over a selection wraps it, as do * _ ` and ~ in Markdown", apply)
+    page.add(g)
     g = Adw.PreferencesGroup(title="Indentation")
     _spin(g, cfg, "tab_width", "Tab Width", None, 1, 16, apply)
     _switch(g, cfg, "insert_spaces", "Insert Spaces", "Indent with spaces instead of tabs", apply)
@@ -150,6 +154,24 @@ def preferences(win) -> None:
             "When saving a file that doesn't end with one; otherwise files keep their ending as it is", apply)
     _combo(g, cfg, "auto_save", "Auto Save", None,
            [("off", "Off"), ("focus", "When the Window Loses Focus")], apply)
+    page.add(g)
+    dlg.add(page)
+
+    # Markdown ---------------------------------------------------------------------
+    page = Adw.PreferencesPage(title="Markdown", icon_name="cz-markdown-preview-symbolic")
+    g = Adw.PreferencesGroup(title="Preview")
+    font_row = None
+
+    def follow_changed():
+        font_row.set_sensitive(not cfg.get("markdown_font_follows_system"))
+        apply()
+    _switch(g, cfg, "markdown_font_follows_system", "Use the System Font", None, follow_changed)
+    font_row = _font(g, cfg, "markdown_font", "Preview Font", "Headings and code scale from its size", apply,
+                     monospace=False)
+    font_row.set_sensitive(not cfg.get("markdown_font_follows_system"))
+    _spin(g, cfg, "markdown_line_height", "Line Spacing",
+          "Percent of the font size (160 for 1.6, as VS Code's preview); 0 uses the font's own spacing",
+          0, 300, apply, step=5)
     page.add(g)
     dlg.add(page)
 

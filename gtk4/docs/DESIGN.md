@@ -15,8 +15,9 @@ Top to bottom:
   Folder), the active file's name, toggles for the side bar and panel, and
   the primary menu. It isn't an `Adw.HeaderBar` because a header bar keeps
   its title area centred, which squeezed the tabs into the middle of the bar.
-- **Activity bar** (left edge): Explorer and Search, which switch the side
-  bar (clicking the active one hides it), Terminal, and a Manage menu.
+- **Activity bar** (left edge, 32px icons): Explorer, Search and Source
+  Control, which switch the side bar (clicking the active one hides it),
+  Terminal, and a Manage menu.
 - **The active workspace**: the side bar (Explorer or Search) beside the
   editor area, with the terminal panel below the editor area, all in
   `Gtk.Paned`s whose sizes are remembered.
@@ -106,9 +107,14 @@ tables, task lists, strikethrough and bare URLs) into blocks and inlines.
 headings, lists with hanging indents, quotes, code blocks and the rule as
 paragraph backgrounds. Tables are `Gtk.Grid`s and local images are
 `Gtk.Picture`s, both embedded at child anchors. Each block records its
-source line as a mark, which drives scroll sync (editor to preview,
-interpolated between blocks) and double-click to source. The preview opens
-in the group to the right of the editor, creating it if needed. It's a
+source line as a mark, which drives scroll sync (both ways, interpolated
+between blocks) and double-click to source. The side the user last
+scrolled, clicked or typed in leads, and the preview ignores the scroll
+changes it makes itself, so the two can't chase each other when either
+view re-measures its lines. The preview opens in the group to the right of
+the editor, creating it if needed, and follows the active Markdown editor
+in another group (`MarkdownPreview.show_doc`). Its font and line height are
+CSS on its text view, as the editor's are. It's a
 `TabContent` like the editor and the diff view, so the tab strip,
 preview-tab replacement and drag and drop treat all three alike.
 
@@ -125,17 +131,24 @@ above, and Git history below, in a `Gtk.Paned`. Both follow the active tab.
 (ignoring headings in code fences), and checks it. The checks come from the
 specification's text: its MUSTs are errors and its recommendations
 warnings. Variations seen in the specification's own logs are tolerated (a
-"Clarifying questions" turn; questions in bold without "Q:"/"A:" is only a
-note). Commit checks take the history from `git log`, and resolve the
+"Clarifying questions" turn, with questions marked "Q:"/"A:" or in bold
+with the answer on the next line, the form the specification is moving
+to). Commit checks take the history from `git log`, and resolve the
 recorded hashes in one `git cat-file --batch-check`. `LogBar`
 (`gtk4_recordkeeping.py`) shows the result above the log's editor and
-underlines the lines concerned.
+underlines the lines concerned. Pasting clarifying questions and starting a
+log are planned in the pure layer (`plan_clarifying` returns line edits,
+bottom to top; `new_log_name` and `new_log_text`), and the bar applies the
+edits as one undoable step.
 
 ## Terminal
 
 VTE terminals, started in the workspace folder. In the Flatpak the shell
 runs on the host through `flatpak-spawn --host` unless Preferences says
-otherwise. While a terminal has the focus, the window removes the
+otherwise. The terminal device VTE opens belongs to the sandbox's own
+devpts, which the host can't name, so the host shell runs inside `script`,
+or `platform_utils.HOST_RELAY` (the same relay in the host's `python3`)
+where there's no `script`, to get a host terminal. While a terminal has the focus, the window removes the
 accelerators of every command except a short list (panel, palette, Quick
 Open, Find in Files, folder and group switching, zoom). An enabled
 application accelerator takes its key even from a focused VTE terminal;

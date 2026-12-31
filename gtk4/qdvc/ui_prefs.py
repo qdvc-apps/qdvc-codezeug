@@ -118,6 +118,10 @@ COMMANDS: list[Command] = [
        keywords="vibecoding chat log check"),
     _c("win.log-insert-commit", "Recordkeeping: Insert “Committed as” Line…", "Recordkeeping",
        keywords="vibecoding chat log hash"),
+    _c("win.log-paste-questions", "Recordkeeping: Paste Clarifying Questions", "Recordkeeping",
+       keywords="vibecoding chat log q&a answers clipboard"),
+    _c("win.new-ai-log", "Recordkeeping: New AI Assistance Log…", "Recordkeeping",
+       keywords="vibecoding chat log start today conversation"),
     # Explorer (reference only: these act on the explorer's selection)
     _c(None, "Rename (explorer)", "Explorer", "F2", palette=False),
     _c(None, "Delete (explorer)", "Explorer", "Delete", palette=False),

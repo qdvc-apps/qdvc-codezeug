@@ -52,7 +52,7 @@ NEEDS: dict[str, str] = {
     "git-commit": "repo", "git-commit-amend": "repo", "git-stage-all": "repo", "git-unstage-all": "repo",
     "git-refresh": "repo", "git-init": "norepo", "git-stage-file": "repo-file", "git-unstage-file": "repo-file",
     "git-open-changes": "repo-file", "git-file-history": "repo-file",
-    "log-validate": "log", "log-insert-commit": "log",
+    "log-validate": "log", "log-insert-commit": "log", "log-paste-questions": "log", "new-ai-log": "folder",
     **{f"workspace-{n}": "ws" for n in range(1, 10)},
     **{f"focus-group-{n}": "ws" for n in range(1, 4)},
 }

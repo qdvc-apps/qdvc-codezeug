@@ -19,7 +19,9 @@ from __future__ import annotations
 
 from gi.repository import Adw, Gdk, GObject, Gtk, GtkSource
 
+from ..markdown import is_markdown_path
 from ..naming import display_path
+from ..textutil import surround_closer
 from .gtk4_findbar import FindBar
 from .gtk4_util import (action_group, clear_box, file_icon_name, hbox, icon_button, idle_once, label, menu,
                         popup_menu, timeout_once, vbox)
@@ -142,6 +144,12 @@ class EditorView(TabContent):
         focus = Gtk.EventControllerFocus()
         focus.connect("enter", lambda *_a: self.group.area.set_active(self.group, self))
         self.view.add_controller(focus)
+        # Capture phase: GtkTextView replaces the selection with a typed character
+        # in its own key handling, so wrapping it has to come first.
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self._on_key)
+        self.view.add_controller(keys)
         self.window.register_view(self)
 
         self._handlers.append((doc, doc.connect("state-changed", lambda *_a: self._on_doc_state())))
@@ -245,6 +253,39 @@ class EditorView(TabContent):
     def _on_cursor(self) -> None:
         if self.window.active_view() is self:
             self.window.update_status()
+
+    def _on_key(self, _ctl, keyval, _code, state) -> bool:
+        """Typing a bracket, quote or (in Markdown) * _ ` ~ over a selection
+        wraps it, as one undoable step, and keeps the wrapped text selected."""
+        if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK
+                    | Gdk.ModifierType.META_MASK):
+            return False
+        code = Gdk.keyval_to_unicode(keyval)
+        if not code or not self.window.config.get("surround_selection") or not self.view.get_editable():
+            return False
+        b = self.doc.buffer
+        bounds = b.get_selection_bounds()
+        if not bounds:
+            return False
+        lang = b.get_language()
+        markdown = (lang is not None and lang.get_id() in ("markdown", "markdown-extra")) or \
+            is_markdown_path(self.doc.path)
+        char = chr(code)
+        close = surround_closer(char, markdown)
+        if close is None:
+            return False
+        start, end = bounds[0].get_offset(), bounds[1].get_offset()
+        cursor_at_start = b.get_iter_at_mark(b.get_insert()).get_offset() == start
+        b.begin_user_action()
+        b.insert(b.get_iter_at_offset(end), close)
+        b.insert(b.get_iter_at_offset(start), char)
+        s_it, e_it = b.get_iter_at_offset(start + len(char)), b.get_iter_at_offset(end + len(char))
+        if cursor_at_start:
+            b.select_range(s_it, e_it)
+        else:
+            b.select_range(e_it, s_it)
+        b.end_user_action()
+        return True
 
     def _on_changed(self) -> None:
         # The file loader fills the buffer through ordinary inserts, which

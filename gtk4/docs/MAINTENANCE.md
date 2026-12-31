@@ -20,15 +20,16 @@ qdvc/                     pure core: no GTK imports (a test enforces this)
   fileindex.py            one folder for the explorer, every file for Quick Open and search
   fuzzy.py                fuzzy matching and scoring
   search.py               Find in Files and Replace (line by line, keeps line endings)
-  textutil.py             indentation detection, comment toggling, trailing whitespace
+  textutil.py             indentation detection, comment toggling, trailing whitespace, wrapping selections
   naming.py               tab labels for same-named files, display paths, new-file names
   session.py              the session (open folders, groups, files) as plain data
   ui_prefs.py             COMMANDS: every command, its title, section and accelerators
-  platform_utils.py       Flatpak detection, the terminal's shell command (through `script` on the host)
+  platform_utils.py       Flatpak detection, the terminal's shell command (through `script`, or HOST_RELAY, on the host)
   markdown.py             the Markdown parser behind the preview
   outline.py              outlines: Python's ast, Markdown headings, patterns for other languages
   gitcore.py              git commands (local ones only: ALLOWED) and their parsers
-  recordkeeping.py        the Vibecoding Recordkeeping Specification: detecting logs, checking them
+  recordkeeping.py        the Vibecoding Recordkeeping Specification: detecting logs, checking them,
+                          clarifying questions, new logs
 qdvc/gtk4/                the GTK 4 / libadwaita front-end (every module gtk4_*)
   gtk4_app.py             Adw.Application: accelerators, CSS, icons, app.* actions
   gtk4_window.py          the window: title bar, workspace tabs, activity bar, dialogs, command handlers
@@ -41,7 +42,7 @@ qdvc/gtk4/                the GTK 4 / libadwaita front-end (every module gtk4_*)
   gtk4_git.py             a workspace's repository: runs git, keeps the status
   gtk4_scm.py             the Source Control view
   gtk4_rightbar.py        the secondary side bar: Outline and Git history
-  gtk4_recordkeeping.py   the bar above an AI assistance log
+  gtk4_recordkeeping.py   the bar above an AI assistance log; the New AI Assistance Log dialog
   gtk4_findbar.py         find and replace within one editor
   gtk4_explorer.py        the file tree
   gtk4_search.py          Find in Files
@@ -88,6 +89,10 @@ docs/                     DESIGN, this guide, screenshots
 - **Outline for another language**: add patterns to `PATTERNS` in
   `qdvc/outline.py`, keyed by its GtkSourceView language id, and a case to
   `OutlineTests`.
+- **A tool for new logs**: add it to `TOOLS` in `qdvc/recordkeeping.py`
+  (the name in the title, then the file name's tool part).
+- **A character that wraps selections**: `SURROUND_PAIRS` (every file) or
+  `SURROUND_MARKDOWN` in `qdvc/textutil.py`.
 - **A recordkeeping check**: in `check_text` or `check_git`, tagged with the
   rule it comes from. Base it on the specification's wording; use real logs
   only to decide what to tolerate (Cursed Knowledge: parser rules from
@@ -195,7 +200,11 @@ when filed):
 - A shell started on the host by `flatpak-spawn --host` gets the sandbox's
   terminal device, which has no name on the host (bubblewrap gives the
   sandbox its own devpts). `tty` then prints "ttyname error: No such device".
-  The host shell runs inside `script`, which gives it a host terminal.
+  The host shell runs inside `script`, which gives it a host terminal. Not
+  every host has `script` (it was missing on the developer's own machine),
+  so without it `HOST_RELAY` does the same in the host's `python3`. Raw mode
+  must be set with `TCSANOW`: `TCSAFLUSH` throws away what was typed before
+  the relay started. `HostRelayTests` drives it through a real terminal.
 - The GNOME Platform runtime has no git. Inside the sandbox,
   `XDG_CONFIG_HOME` is the app's own folder, so git would miss
   `~/.config/git/config`; `GitRepo` points it back.
@@ -206,6 +215,10 @@ when filed):
   huge.
 - A text tag's `paragraph-background` also paints the paragraph's pixels
   above and below.
+- Wrapping a selection needs a key controller in the capture phase:
+  GtkTextView replaces the selection with the typed character in its own
+  key handling (through its input method), before a bubble-phase handler
+  runs. Checked with real key events (xdotool) under Xvfb.
 
 ## 5. Testing
 
@@ -223,8 +236,13 @@ not), the Quick Open index against `.gitignore`, the explorer, renames and
 external changes. In a real repository it then commits through Source
 Control (with "stage everything?" answered yes), opens a Markdown preview
 to the side, reads the outline, validates an AI assistance log against the
-history, and inserts a commit line. Finally it restores the session in a
-second app.
+history, inserts a commit line, and pastes clarifying questions (and
+undoes it in one step). It checks that the side preview follows the active
+Markdown editor and that scrolling either the preview or the editor moves
+the other, that the explorer selects the active tab's file, that typing
+`*` and `(` over a selection wraps it (and `*` doesn't in Python), and that
+New AI Assistance Log names the first and second logs of a day. Finally it
+restores the session in a second app.
 `scripts/build-app.sh` runs the same tests with the host's `python3`, where
 the window test skips itself unless GTK 4 and a display are there.
 

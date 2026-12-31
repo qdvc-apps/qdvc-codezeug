@@ -226,6 +226,81 @@ def first_run():
         check(wait_for(lambda: not any(i.message.startswith("The latest response") for i in lv.logbar.issues), 6),
               "inserted record satisfies the latest response")
 
+        # A pasted clarifying-questions exchange, at the cursor's turn ("Replace.", turn 3).
+        lv.go_to(lv.doc.text().split("\n").index("Replace."), 0)
+        lv.logbar.insert_clarifying("Which needles?\nAll of them\n\nAnd the haystack?\nLeave it\n")
+        t = lv.doc.text()
+        check("## 3. User request\n\nReplace.\n\n## 4. Clarifying questions\n\n**Which needles?**  \nAll of them\n\n"
+              "**And the haystack?**  \nLeave it\n\n## 5. LLM response" in t, f"clarifying questions pasted: {t!r}")
+        lv.doc.buffer.undo()
+        check("Clarifying" not in lv.doc.text() and "## 4. LLM response" in lv.doc.text(),
+              "pasting is one undo step")
+
+    # The preview to the side follows the active Markdown editor (it followed the log).
+    if pv:
+        check(pv[0].doc is lv.doc, "preview follows the active Markdown editor")
+        md = ws.open_file(os.path.join(A, "notes.md"))
+        check(wait_for(lambda: pv[0].doc is md.doc, 2), "preview follows back")
+        check(pv[0].tab_title() == "Preview notes.md", f"preview tab title: {pv[0].tab_title()}")
+
+        # Scrolling the preview scrolls the editor, and the other way round.
+        md.doc.buffer.set_text("".join(f"## Section {i}\n\nParagraph {i} " + "words " * 30 + "\n\n"
+                                       for i in range(120)))
+        check(wait_for(lambda: pv[0].scroller.get_vadjustment().get_upper() > 3000, 4), "long preview rendered")
+        spin(0.4)
+        padj, eadj = pv[0].scroller.get_vadjustment(), md.scrolled.get_vadjustment()
+        pv[0]._lead = "preview"
+        line_y = {line: y for line, y in pv[0]._marks()}
+        padj.set_value(line_y[240])                       # "## Section 60"
+        spin(0.2)
+        top = md.view.get_line_at_y(int(eadj.get_value()))[0].get_line()
+        check(abs(top - 240) <= 2, f"editor follows the preview: top line {top}")
+        pv[0]._lead = "editor"
+        ok, it = md.doc.buffer.get_iter_at_line(120)       # "## Section 30"
+        eadj.set_value(md.view.get_line_yrange(it)[0])
+        spin(0.2)
+        check(abs(padj.get_value() - line_y[120]) < 30, f"preview follows the editor: {padj.get_value()} "
+                                                         f"vs {line_y[120]}")
+
+    # The explorer selects the active tab's file.
+    up = ws.open_file(os.path.join(A, "src", "util.py"))
+    check(wait_for(lambda: ws.explorer.selected() is not None and ws.explorer.selected().path == up.doc.path, 3),
+          "explorer follows the active tab")
+
+    # Typing over a selection wraps it: * in Markdown (twice for bold), ( everywhere, * not in Python.
+    from gi.repository import Gdk
+    b = md.doc.buffer
+    b.set_text("make this bold\n")
+    b.select_range(b.get_iter_at_offset(5), b.get_iter_at_offset(9))
+    check(md._on_key(None, Gdk.KEY_asterisk, 0, 0) and md._on_key(None, Gdk.KEY_asterisk, 0, 0), "* wraps")
+    check(md.doc.text() == "make **this** bold\n", f"wrapped: {md.doc.text()!r}")
+    sel = b.get_selection_bounds()
+    check(bool(sel) and b.get_text(sel[0], sel[1], True) == "this", "the wrapped text stays selected")
+    b.undo()
+    check(md.doc.text() == "make *this* bold\n", f"each wrap is one undo step: {md.doc.text()!r}")
+    ub = up.doc.buffer
+    at = up.doc.text().index("def helper") + 4
+    ub.select_range(ub.get_iter_at_offset(at), ub.get_iter_at_offset(at + 6))   # "helper"
+    check(not up._on_key(None, Gdk.KEY_asterisk, 0, 0), "* doesn't wrap outside Markdown")
+    check(up._on_key(None, Gdk.KEY_parenleft, 0, 0) and "def (helper)" in up.doc.text(),
+          f"( wraps: {up.doc.text()[:40]!r}")
+    check(not up._on_key(None, Gdk.KEY_parenleft, 0, Gdk.ModifierType.CONTROL_MASK), "not with Ctrl")
+
+    # A new AI assistance log for today, then a second one the same day.
+    import datetime
+    from qdvc.gtk4.gtk4_recordkeeping import create_new_log
+    today = datetime.date.today().isoformat()
+    n1 = create_new_log(ws, "ChatGPT", "GPT-5")
+    check(n1 is not None and os.path.basename(n1.doc.path) == f"{today}-chatgpt.md", "new log named")
+    if n1 is not None:
+        check(wait_for(lambda: n1.doc.loaded_ok), "new log loaded")
+        check(n1.doc.text().startswith(f"# {today} Conversation with ChatGPT\n\nGPT-5\n\n## 1. User request\n"),
+              f"new log text: {n1.doc.text()!r}")
+        check(n1.logbar is not None and n1.cursor()[0] == 6, f"new log is a log, cursor {n1.cursor()}")
+    n2 = create_new_log(ws, "ChatGPT")
+    check(n2 is not None and os.path.basename(n2.doc.path) == f"{today}-chatgpt-1.md", "second log numbered")
+    check(win.config.get("ai_log_tool") == "ChatGPT", "tool remembered")
+
     # Leave without questions; keep the session.
     for w in win.workspaces:
         for d in w.all_docs():

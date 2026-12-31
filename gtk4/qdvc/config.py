@@ -54,6 +54,7 @@ DEFAULTS: dict = {
     "auto_save": "off",              # off | focus
     "zoom": 0,                       # editor font size offset in points
     "line_height": 0,                # percent of the font size; 0: the font's own spacing
+    "surround_selection": True,      # typing ( [ { " ' over a selection wraps it (and * _ ` ~ in Markdown)
     # Files
     "show_hidden_files": True,
     "explorer_exclude": ".git, .hg, .svn, CVS, .DS_Store, Thumbs.db, __pycache__",
@@ -66,6 +67,12 @@ DEFAULTS: dict = {
     "terminal_shell": "",            # empty: the user's login shell
     "terminal_font_follows_editor": True,
     "terminal_font": "Monospace 10",
+    # Markdown preview
+    "markdown_font_follows_system": True,
+    "markdown_font": "Sans 11",
+    "markdown_line_height": 0,       # percent of the font size; 0: the font's own spacing
+    # AI assistance logs
+    "ai_log_tool": "Claude",         # the tool New AI Assistance Log suggests (the last one used)
 }
 
 CHOICES = {

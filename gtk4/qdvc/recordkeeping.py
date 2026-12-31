@@ -270,11 +270,14 @@ def check_text(path: str, text: str, log: Log | None = None) -> list[Issue]:
             continue
         end = log.turns[i + 1].line if i + 1 < len(log.turns) else len(lines)
         body = "\n".join(lines[t.line + 1:end])
-        if not re.search(r"(^|\s|\*\*|_)Q\s*:", body) or not re.search(r"(^|\s|\*\*|_)A\s*:", body):
-            # Rule A4 names Q: and A:, but the specification's own logs mark questions in
-            # bold instead, so this is only a note.
+        q_and_a = re.search(r"(^|\s|\*\*|_)Q\s*:", body) and re.search(r"(^|\s|\*\*|_)A\s*:", body)
+        # The form the QDVC logs use, and the specification is moving to: each question
+        # in bold, ending in a line break, with the answer on the next line.
+        bold = re.search(r"(?m)^\*\*.+\*\*(  |\\)$\n\S", body)
+        if not q_and_a and not bold:
             issues.append(Issue(t.line, "info", "A4",
-                                "Rule A4 marks each question with “Q:” and its answer with “A:”."))
+                                "Mark each question (“Q:”, or in bold with the answer on the next line) and "
+                                "its answer (“A:”)."))
 
     for line in log.loose_commits:
         issues.append(Issue(line, "warning", "B4",
@@ -416,3 +419,160 @@ def insert_commit_line(text: str, line: int, full_hash: str) -> tuple[str, int]:
     lines = text.split("\n")
     start, end, block, at = commit_line_edit(lines, line, full_hash)
     return "\n".join(lines[:start] + block + lines[end:]), at
+
+
+# ---------------------------------------------------------------------------
+# Clarifying questions (Rule A4)
+
+_TURN_NUMBER = re.compile(r"^( {0,3}##\s+)(\d+)(\.)")
+
+
+def format_clarifying(pasted: str) -> str:
+    """A clarifying-questions exchange as an AI tool copies it (blocks
+    separated by blank lines, each a question line followed by the answer)
+    in the form the QDVC logs use: the question in bold with two trailing
+    spaces (a Markdown line break), the answer on the next line as it was."""
+    text = pasted.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    out = []
+    for block in re.split(r"\n[ \t]*\n", text):
+        lines = [ln.rstrip() for ln in block.split("\n") if ln.strip()]
+        if not lines:
+            continue
+        q = lines[0].strip()
+        if not (len(q) > 4 and q.startswith("**") and q.endswith("**")):
+            q = f"**{q}**"
+        out.append("\n".join([q + "  "] + lines[1:]))
+    return "\n\n".join(out)
+
+
+@dataclass
+class LineEdit:
+    start: int                   # first line replaced (0-based)
+    end: int                     # line after the last one replaced (start == end: insert)
+    lines: list[str]
+
+
+@dataclass
+class ClarifyingPlan:
+    edits: list[LineEdit]        # bottom to top, so applying them in order keeps line numbers valid
+    focus_line: int              # where the inserted text starts, after the edits
+    heading: bool                # whether a new "N. Clarifying questions" turn was started
+    renumbered: int              # later turns whose numbers went up by one
+
+
+def plan_clarifying(text: str, cursor_line: int, pasted: str) -> ClarifyingPlan | None:
+    """Where and how to put a pasted exchange: at the end of the turn the
+    cursor is in. In a "Clarifying questions" turn the questions are added
+    to it; anywhere else a new turn starts, numbered after the current one,
+    and the turns after it are renumbered so the numbering stays 1, 2, 3…
+    (Rule A3). None if there is nothing to insert."""
+    body = format_clarifying(pasted)
+    if not body:
+        return None
+    lines = text.split("\n")
+    log = parse(text)
+    idx = -1
+    for i, t in enumerate(log.turns):
+        if t.line <= cursor_line:
+            idx = i
+    cur = log.turns[idx] if idx >= 0 else None
+    end = log.turns[idx + 1].line if idx + 1 < len(log.turns) else len(lines)
+    floor = cur.line + 1 if cur is not None else (log.title_line + 1 if log.title_line >= 0 else 0)
+    stop = end
+    while stop > floor and not lines[stop - 1].strip():
+        stop -= 1
+    block = body.split("\n")
+    heading = cur is None or cur.kind != "clarify"
+    number = None
+    if heading:
+        number = (cur.number if cur is not None and cur.number is not None else 0) + 1
+        block = [f"## {number}. Clarifying questions", ""] + block
+    lead = [""] if stop > 0 else []
+    insert = LineEdit(stop, end, lead + block + [""])
+    renumber = []
+    if number is not None:
+        for t in log.turns[idx + 1:]:
+            if t.number is None:
+                continue
+            m = _TURN_NUMBER.match(lines[t.line])
+            if m:
+                new = m.group(1) + str(t.number + 1) + m.group(3) + lines[t.line][m.end():]
+                renumber.append(LineEdit(t.line, t.line + 1, [new]))
+    edits = sorted(renumber + [insert], key=lambda e: e.start, reverse=True)
+    return ClarifyingPlan(edits, stop + len(lead), heading, len(renumber))
+
+
+def apply_line_edits(text: str, edits: list[LineEdit]) -> str:
+    lines = text.split("\n")
+    for e in edits:
+        lines[e.start:e.end] = e.lines
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Starting a new log (Rules A1 and A2)
+
+# Tools offered when starting a log: (name used in the title, file-name tool).
+TOOLS = (("Claude", "claude"), ("ChatGPT", "chatgpt"), ("Gemini", "gemini"), ("Copilot", "copilot"),
+         ("Le Chat", "lechat"), ("DeepSeek", "deepseek"), ("Grok", "grok"), ("Perplexity", "perplexity"))
+DEFAULT_LOG_DIR = "ai-assistance-logs"
+
+
+def tool_slug(name: str) -> str:
+    """The file name's tool part (Rule A2: YYYY-MM-DD-toolname.md)."""
+    for title, slug in TOOLS:
+        if name.strip().casefold() == title.casefold():
+            return slug
+    s = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    return s or "ai"
+
+
+def new_log_name(existing: set[str] | list[str], date: datetime.date, slug: str) -> str:
+    """``YYYY-MM-DD-slug.md``, or ``-1``, ``-2``… for a further session with
+    the same tool that day (Rule A2), the first name not in ``existing``."""
+    names = {n.lower() for n in existing}
+    base = f"{date.isoformat()}-{slug}"
+    if f"{base}.md".lower() not in names:
+        return f"{base}.md"
+    n = 1
+    while f"{base}-{n}.md".lower() in names:
+        n += 1
+    return f"{base}-{n}.md"
+
+
+def new_log_text(date: datetime.date, tool: str, model: str = "") -> tuple[str, int]:
+    """A new log's text (the level-1 title, model information when given,
+    and the first turn's heading), and the line to start typing on."""
+    lines = [f"# {date.isoformat()} Conversation with {tool.strip() or 'AI'}", ""]
+    if model.strip():
+        lines += [model.strip(), ""]
+    lines += ["## 1. User request", "", "", ""]   # a blank line, the line to type on, the final newline
+    return "\n".join(lines), len(lines) - 2
+
+
+def default_log_dir(root: str) -> str:
+    """Where a new log goes: the workspace's chat-log folder nearest the
+    top (the first by name among equals), else ``ai-assistance-logs/``."""
+    dirs = log_dirs(root)
+    if not dirs:
+        return os.path.join(root, DEFAULT_LOG_DIR)
+    return min(dirs, key=lambda d: (os.path.relpath(d, root).count(os.sep), d))
+
+
+def last_model(folder: str, slug: str) -> str:
+    """The model information of the newest log in ``folder`` for this tool,
+    to suggest for the next one."""
+    pat = re.compile(r"^\d{4}-\d{2}-\d{2}-" + re.escape(slug) + r"(-\d+)?\.md$", re.IGNORECASE)
+
+    def key(path):
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})-.*?(?:-(\d+))?\.md$", os.path.basename(path))
+        return (m.group(1), int(m.group(2) or 0)) if m else ("", 0)
+    for path in sorted((p for p in logs_in(folder) if pat.match(os.path.basename(p))), key=key, reverse=True):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                model = parse(f.read(4096)).model
+        except OSError:
+            continue
+        if model and not model.startswith(("##", "_Committed")):
+            return model
+    return ""
